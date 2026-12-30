@@ -1,11 +1,11 @@
 # Describes the latest released version. scripts/prepare-release.mjs updates the version,
 # date, changes, archive URL and checksum; the release workflow runs it.
-version: "1.2.0"
+version: "1.2.1"
 name: headlamp-intel-gpu
 displayName: Intel GPU
 description: >-
   See your cluster's Intel GPUs in Headlamp: which nodes have them, which pods use them, how much is still free, and the state of the Intel GPU device plugin. Shows power draw for discrete GPUs when Prometheus and node-exporter are installed. Read-only.
-createdAt: "2026-12-30T13:18:51Z"
+createdAt: "2026-12-30T13:50:49Z"
 license: Apache-2.0
 category: monitoring-logging
 logoPath: docs/logo.svg
@@ -73,36 +73,8 @@ links:
     url: https://intel.github.io/intel-device-plugins-for-kubernetes/
 
 changes:
-  - kind: added
-    description: Choose the Prometheus namespace, service and port in the plugin's settings
-  - kind: added
-    description: GPU Pods shows why pods failed, cannot be scheduled or keep restarting
-  - kind: added
-    description: Power readings for GPUs that use the xe driver
-  - kind: added
-    description: Links to pods, nodes and DaemonSets, and sortable, filterable tables
   - kind: changed
-    description: Requires Headlamp 0.33 or later
-  - kind: changed
-    description: The Nodes table has one Intel GPU column instead of two, so it stays visible on narrower screens
-  - kind: changed
-    description: Pages update by themselves; only Metrics still has a refresh button
-  - kind: changed
-    description: The Node page section is only loaded for nodes with an Intel GPU, and pods are polled instead of watched
-  - kind: fixed
-    description: Every node showed the same power draw when nodes have identical hardware
-  - kind: fixed
-    description: GPU counts showed shared slots instead of physical GPUs
-  - kind: fixed
-    description: Allocation differed between pages and counted finished and monitoring pods
-  - kind: fixed
-    description: Nodes with another vendor's GPU could be listed as Intel GPU nodes
-  - kind: fixed
-    description: Integrated and discrete GPUs are told apart without custom node labels
-  - kind: fixed
-    description: Missing permissions and timeouts were reported as "CRD not installed", or showed a loader forever
-  - kind: fixed
-    description: Text and allocation bars were hard to read in the dark theme
+    description: The Intel GPU column in the Nodes table comes right after Ready, so narrow windows no longer hide it first
 
 screenshots:
   - title: GPU Nodes — GPUs, allocation and pods per node
@@ -113,7 +85,7 @@ screenshots:
     url: https://raw.githubusercontent.com/farhoodlabs/headlamp-intel-gpu-plugin/main/docs/screenshots/metrics.png
 
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.2.0/intel-gpu-1.2.0.tar.gz"
-  headlamp/plugin/archive-checksum: sha256:9785b079e549b89e5f525fd0520ce544770443dc5ec71bc7e92042d034896ad3
+  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.2.1/intel-gpu-1.2.1.tar.gz"
+  headlamp/plugin/archive-checksum: sha256:8efd4b208bc67a024e1d2bc36ba30e01701935310dcb6078af9cac9ff3f40b12
   headlamp/plugin/version-compat: ">=0.33.0"
   headlamp/plugin/distro-compat: "in-cluster,web,app"
