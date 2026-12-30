@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The Intel GPU column in the Nodes table comes right after Ready, so narrow windows no longer hide it first
+
 ## 1.2.0 — 2026-12-30
 
 ### Added
