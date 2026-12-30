@@ -12,7 +12,7 @@
 
 ## Context
 
-An audit of v1.1.0 on a cluster with 6 nodes and about 340 pods found problems with how data was loaded:
+An audit of v1.1.0 on a cluster with several hundred pods found problems with how data was loaded:
 
 - `Pod.useList({ namespace: '' })` watches every pod in the cluster. Headlamp reconnects a list watch whenever the list's `resourceVersion` advances, so a page opened about 40 WebSockets in 20 seconds.
 - The provider was mounted on every Node page, and the check for an Intel GPU ran inside it. Nodes without a GPU caused the same load.

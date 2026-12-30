@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import es from '../../locales/es/translation.json';
 import { useIntelGpuNodes } from '../api/IntelGpuDataContext';
 import { fetchGpuMetrics, GpuChipMetrics } from '../api/metrics';
+import { english, TranslationContext } from '../i18n';
 import { makeNode } from '../test/fixtures';
 import MetricsPage from './MetricsPage';
 
@@ -47,6 +49,24 @@ beforeEach(() => {
 });
 
 describe('MetricsPage', () => {
+  it('translates accessible controls and preserves interpolation in the Spanish catalog', async () => {
+    for (const [key, value] of Object.entries(es)) {
+      expect(value).toBeTruthy();
+      const tokens = (text: string) => text.match(/{{\w+}}/g)?.sort() ?? [];
+      expect(tokens(value)).toEqual(tokens(key));
+    }
+    vi.mocked(fetchGpuMetrics).mockResolvedValue({ chips: [makeChip()], fetchedAt: '2026-01-01' });
+    render(
+      <TranslationContext.Provider
+        value={(key, values) => english(es[key as keyof typeof es] ?? key, values)}
+      >
+        <MetricsPage />
+      </TranslationContext.Provider>
+    );
+    expect(await screen.findByRole('button', { name: 'Actualizar métricas' })).toBeEnabled();
+    expect(row('Potencia total')).toBe('45.3 W de 120.0 W (38%)');
+  });
+
   it('shows the heading and a loader while querying', async () => {
     vi.mocked(fetchGpuMetrics).mockReturnValue(new Promise(() => {}));
     render(<MetricsPage />);
@@ -74,7 +94,23 @@ describe('MetricsPage', () => {
     await renderPage([makeChip(), makeChip({ instance: 'b:9100', powerWatts: null })]);
     expect(row('GPUs Reporting')).toBe('1 of 2');
     expect(row('Total Power')).toBe('45.3 W of 120.0 W (38%)');
-    expect(screen.getByText(/needs ≥5m of scrape history/)).toBeInTheDocument();
+    expect(screen.getByText(/No usable energy samples/)).toBeInTheDocument();
+  });
+
+  it('does not link an exporter or a hostname as a Node', async () => {
+    await renderPage([makeChip({ nodeName: 'exporter:9100' })]);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(row('Exporter')).toBe('exporter:9100');
+  });
+
+  it('keeps a denied node list distinct from an empty one', async () => {
+    vi.mocked(useIntelGpuNodes).mockReturnValue({
+      items: [],
+      loading: false,
+      error: 'Access denied',
+    });
+    await renderPage([]);
+    expect(row('GPU Nodes')).toBe('Access denied');
   });
 
   it('shows power alone when a GPU has no limit', async () => {

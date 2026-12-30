@@ -88,7 +88,9 @@ export function makePod(
   };
 }
 
-export function makeDevicePlugin(overrides: Partial<GpuDevicePlugin> = {}): GpuDevicePlugin {
+export function makeDevicePlugin(
+  overrides: Partial<GpuDevicePlugin> = {}
+): GpuDevicePlugin & { spec: NonNullable<GpuDevicePlugin['spec']> } {
   return {
     kind: 'GpuDevicePlugin',
     metadata: { name: 'discrete', uid: 'uid-plugin', creationTimestamp: '2026-01-01T00:00:00Z' },
@@ -117,6 +119,8 @@ export function makeContext(overrides: Partial<IntelGpuContextValue> = {}): Inte
     crdStatus: 'available',
     crdError: null,
     pluginInstalled: true,
+    nodeError: null,
+    podScope: 'complete',
     gpuNodes: [],
     gpuPods: [],
     pluginPods: [],

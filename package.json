@@ -28,7 +28,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "audit": "audit-ci --config ./audit-ci.jsonc",
-    "validate:artifacthub": "node scripts/validate-artifacthub.mjs"
+    "validate:artifacthub": "node scripts/validate-artifacthub.mjs",
+    "i18n": "headlamp-plugin i18n"
   },
   "peerDependencies": {
     "react": "^18.0.0",
@@ -54,5 +55,10 @@
     "lodash": ">=4.18.0",
     "elliptic": ">=6.6.1",
     "yargs": "^17.7.3"
+  },
+  "headlamp": {
+    "i18n": [
+      "es"
+    ]
   }
 }

@@ -4,6 +4,7 @@ import {
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
+import { useT } from '../../i18n';
 
 interface MessageProps {
   title: string;
@@ -15,11 +16,12 @@ interface MessageProps {
 
 /** A titled box for errors and empty states */
 export function Message({ title, status, message, details = [] }: MessageProps) {
+  const t = useT();
   return (
     <SectionBox title={title}>
       <NameValueTable
         rows={[
-          { name: 'Status', value: <StatusLabel status={status}>{message}</StatusLabel> },
+          { name: t('Status'), value: <StatusLabel status={status}>{message}</StatusLabel> },
           ...details,
         ]}
       />

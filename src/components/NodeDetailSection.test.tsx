@@ -49,3 +49,15 @@ describe('NodeDetailSection', () => {
     expect(row('GPU Pods')).toBe('None');
   });
 });
+
+it('excludes terminal pods and avoids claims about restricted allocations', () => {
+  vi.mocked(useNodeGpuPods).mockReturnValue({
+    items: [makePod('history', { status: { phase: 'Failed' } }), makePod('live')],
+    loading: false,
+    error: null,
+    restricted: true,
+  });
+  render(<NodeDetailSection node={makeNode()} />);
+  expect(row('Visible GPU Pods')).toBe('live');
+  expect(row('Allocated')).toMatch(/Unknown/);
+});

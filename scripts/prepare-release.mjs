@@ -14,7 +14,7 @@ import { parseDocument } from 'yaml';
 
 const KINDS = ['added', 'changed', 'deprecated', 'removed', 'fixed', 'security'];
 
-const [tarball] = process.argv.slice(2);
+const [tarball, notesFile] = process.argv.slice(2);
 if (!tarball) throw new Error('Usage: prepare-release.mjs <tarball>');
 
 const { version, repository } = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -35,6 +35,8 @@ for (const line of unreleased?.[1].split('\n') ?? []) {
 if (changes.length === 0) throw new Error('CHANGELOG.md has no changes under "## Unreleased"');
 const unknown = changes.find(change => !KINDS.includes(change.kind));
 if (unknown) throw new Error(`Put this under one of ${KINDS.join(', ')}: ${unknown.description}`);
+
+if (notesFile) writeFileSync(notesFile, unreleased[1].trim() + '\n');
 
 const heading = `## ${version} — ${now.toISOString().slice(0, 10)}`;
 writeFileSync('CHANGELOG.md', changelog.replace(/^## Unreleased$/m, `## Unreleased\n\n${heading}`));

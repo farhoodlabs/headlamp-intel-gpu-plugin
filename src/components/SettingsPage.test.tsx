@@ -64,6 +64,65 @@ describe('SettingsPage', () => {
     expect(storeUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    undefined,
+    { prometheusNamespace: 'ops', prometheusService: 'prom', prometheusPort: '9090' },
+  ])('restores the original Save state on invalid edits and Cancel (%j)', saved => {
+    function Host() {
+      const [data, setData] = React.useState<Record<string, string> | undefined>(saved);
+      const [key, reopen] = React.useState(0);
+      return (
+        <>
+          <SettingsPage key={key} data={data} onDataChange={setData} />
+          <button
+            disabled={JSON.stringify(data) === JSON.stringify(saved)}
+            onClick={() => storeUpdate(data)}
+          >
+            Save
+          </button>
+          <button
+            onClick={() => {
+              setData(saved);
+              reopen(key + 1);
+            }}
+          >
+            Cancel
+          </button>
+        </>
+      );
+    }
+    render(<Host />);
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText('Prometheus ' + label), { target: { value } });
+    const save = screen.getByText('Save');
+    change('namespace', 'other');
+    change('service name', '');
+    expect(save).toBeDisabled();
+    change('service name', 'prometheus');
+    expect(save).toBeEnabled();
+    change('port', '65536');
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('Prometheus port')).toHaveValue('65536');
+    change('port', '9091');
+    expect(save).toBeEnabled();
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(screen.getByLabelText('Prometheus namespace')).toHaveValue(
+      saved?.prometheusNamespace ?? ''
+    );
+    expect(save).toBeDisabled();
+    if (saved) {
+      change('namespace', '');
+      change('service name', '');
+      change('port', '');
+      fireEvent.click(save);
+      expect(storeUpdate).toHaveBeenCalledWith({
+        prometheusNamespace: '',
+        prometheusService: '',
+        prometheusPort: '',
+      });
+    }
+  });
+
   it('explains what is wrong with an invalid or incomplete configuration', () => {
     render(<SettingsPage data={{ prometheusNamespace: '../kube-system', prometheusPort: '0' }} />);
     expect(screen.getByLabelText('Prometheus namespace')).toBeInvalid();

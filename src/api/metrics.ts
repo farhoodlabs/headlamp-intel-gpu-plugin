@@ -19,9 +19,11 @@ import { getPrometheusServiceCandidates } from './pluginConfig';
 // ---------------------------------------------------------------------------
 
 export interface GpuChipMetrics {
-  /** Kubernetes node name */
+  /** Node label, host name, or display-only exporter address. */
+  nodeLink?: string;
+  sourceCluster?: string;
   nodeName: string;
-  /** PCI path of the GPU, e.g. "0000:02:01_0_0000:03:00_0". Identical nodes have identical paths. */
+  /** PCI path of the GPU, e.g. "0000:02:01_0_0000:03:00_0". Identical nodes have similar paths. */
   chip: string;
   /** Kernel driver: "i915" or "xe" */
   driver: string;
@@ -35,6 +37,8 @@ export interface GpuChipMetrics {
 
 export interface GpuMetrics {
   chips: GpuChipMetrics[];
+  source?: string;
+  failed?: string[];
   /** ISO timestamp of when metrics were fetched */
   fetchedAt: string;
 }
@@ -56,29 +60,56 @@ interface PrometheusResponse {
   };
 }
 
-async function queryPrometheus(query: string, prometheusPath: string): Promise<PrometheusResult[]> {
-  const encoded = encodeURIComponent(query);
-  const path = `${prometheusPath}/api/v1/query?query=${encoded}`;
-
-  const raw = (await ApiProxy.request(path, { method: 'GET' })) as PrometheusResponse;
-
-  if (raw?.status !== 'success') return [];
-  return raw.data?.result ?? [];
+function request(path: string, cluster?: string): Promise<PrometheusResponse> {
+  return cluster
+    ? ApiProxy.clusterRequest(path, { method: 'GET', cluster })
+    : ApiProxy.request(path, { method: 'GET' });
 }
 
-/** Finds a reachable Prometheus: the configured service first, then the built-in candidates. */
-async function findPrometheusPath(): Promise<string | null> {
+export class MetricsError extends Error {
+  constructor(public kind: 'permission' | 'query' | 'connection', public services: string) {
+    super(kind);
+  }
+}
+function denied(error: unknown) {
+  const status = (error as { status?: number })?.status;
+  return status === 401 || status === 403 || /\b(401|403|Forbidden)\b/i.test(String(error));
+}
+
+async function queryPrometheus(
+  query: string,
+  path: string,
+  cluster?: string
+): Promise<PrometheusResult[]> {
+  const raw = await request(path + '/api/v1/query?query=' + encodeURIComponent(query), cluster);
+  if (
+    raw?.status !== 'success' ||
+    raw.data?.resultType !== 'vector' ||
+    !Array.isArray(raw.data.result)
+  )
+    throw new Error('Invalid vector');
+  return raw.data.result;
+}
+
+async function findPrometheusPath(cluster?: string) {
+  const tried = new Set<string>();
+  let failure: MetricsError['kind'] | undefined;
   for (const { namespace, service, port } of getPrometheusServiceCandidates()) {
-    const basePath = `/api/v1/namespaces/${namespace}/services/${service}:${port}/proxy`;
+    const source = `${namespace}/${service}:${port}`;
+    if (tried.has(source)) continue;
+    tried.add(source);
+    const path = `/api/v1/namespaces/${namespace}/services/${service}:${port}/proxy`;
     try {
-      const raw = (await ApiProxy.request(`${basePath}/api/v1/query?query=1`, {
-        method: 'GET',
-      })) as PrometheusResponse;
-      if (raw?.status === 'success') return basePath;
-    } catch {
-      // try next
+      const raw = await request(path + '/api/v1/query?query=1', cluster);
+      if (raw?.status === 'success') return { source, path };
+      failure ??= 'query';
+    } catch (error) {
+      if (denied(error)) failure = 'permission';
+      else if ((error as { status?: number })?.status !== 404 && !String(error).includes('404'))
+        failure ??= 'connection';
     }
   }
+  if (failure) throw new MetricsError(failure, [...tried].join(', '));
   return null;
 }
 
@@ -94,8 +125,7 @@ export function getCheckedServicesDescription(): string {
 // ---------------------------------------------------------------------------
 
 const INTEL_GPU_CHIPS = 'node_hwmon_chip_names{chip_name=~"i915|xe"}';
-const forIntelGpus = (query: string) =>
-  `${query} * on(chip,instance) group_left(chip_name) ${INTEL_GPU_CHIPS}`;
+const forIntelGpus = (query: string) => `${query} and on(cluster,instance,chip) ${INTEL_GPU_CHIPS}`;
 
 const QUERIES = {
   chips: INTEL_GPU_CHIPS,
@@ -106,7 +136,7 @@ const QUERIES = {
 
 /** A chip is only unique together with its instance: identical nodes share PCI paths. */
 function getChipKey(metric: Record<string, string>): string {
-  return `${metric['instance']}|${metric['chip']}`;
+  return `${instanceKey(metric)}|${metric['chip']}`;
 }
 
 /**
@@ -126,39 +156,67 @@ function getValuePerChip(results: PrometheusResult[]): Map<string, number> {
   return values;
 }
 
-/** Returns null when no Prometheus service answers. */
-export async function fetchGpuMetrics(): Promise<GpuMetrics | null> {
-  const prometheusPath = await findPrometheusPath();
-  if (!prometheusPath) return null;
+function instanceKey(metric: Record<string, string>) {
+  return `${metric.cluster ?? ''}|${metric.instance}`;
+}
 
-  const [chips, power, powerMax, nodeNames] = await Promise.all([
-    queryPrometheus(QUERIES.chips, prometheusPath),
-    queryPrometheus(QUERIES.power, prometheusPath),
-    queryPrometheus(QUERIES.powerMax, prometheusPath),
-    queryPrometheus(QUERIES.nodeNames, prometheusPath),
-  ]);
+// A hostname from uname is useful for display but does not establish Kubernetes identity.
+function nodeIdentity(name?: string) {
+  if (
+    !name ||
+    name.length > 253 ||
+    !name.split('.').every(label => /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(label))
+  )
+    return;
+  return name;
+}
 
-  const nodeNameByInstance = new Map(
-    nodeNames.map(({ metric }) => [metric['instance'], metric['nodename'] ?? metric['node']])
+export async function fetchGpuMetrics(cluster?: string): Promise<GpuMetrics | null> {
+  const service = await findPrometheusPath(cluster);
+  if (!service) return null;
+  const { source, path } = service;
+  const [chips, power, powerMax, nodeNames] = await Promise.allSettled(
+    [QUERIES.chips, QUERIES.power, QUERIES.powerMax, QUERIES.nodeNames].map(query =>
+      queryPrometheus(query, path, cluster)
+    )
   );
-  const powerByChip = getValuePerChip(power);
-  const powerMaxByChip = getValuePerChip(powerMax);
-
+  if (chips.status === 'rejected')
+    throw new MetricsError(denied(chips.reason) ? 'permission' : 'query', source);
+  const failed: string[] = [];
+  function read(result: PromiseSettledResult<PrometheusResult[]>, name: string) {
+    if (result.status === 'fulfilled') return result.value;
+    failed.push(name);
+    return [];
+  }
+  const names = new Map(
+    read(nodeNames, 'node_uname_info').map(({ metric }) => [instanceKey(metric), metric])
+  );
+  const powerByChip = getValuePerChip(read(power, 'node_hwmon_energy_joule_total'));
+  const powerMaxByChip = getValuePerChip(read(powerMax, 'node_hwmon_power_max_watt'));
+  const unique = new Map<string, GpuChipMetrics>();
+  for (const { metric } of chips.value) {
+    const key = getChipKey(metric);
+    const uname = names.get(instanceKey(metric));
+    const instance = metric.instance ?? '';
+    const node = nodeIdentity(metric.node) ?? nodeIdentity(uname?.node);
+    if (unique.has(key) && !node) continue;
+    unique.set(key, {
+      nodeName: node ?? uname?.nodename ?? instance,
+      nodeLink: metric.cluster && metric.cluster !== cluster ? undefined : node,
+      sourceCluster: metric.cluster,
+      instance,
+      chip: metric.chip ?? '',
+      driver: metric.chip_name ?? '',
+      powerWatts: powerByChip.get(key) ?? null,
+      powerMaxWatts: powerMaxByChip.get(key) ?? null,
+    });
+  }
   return {
-    chips: chips
-      .map(({ metric }) => {
-        const instance = metric['instance'] ?? '';
-        const key = getChipKey(metric);
-        return {
-          nodeName: nodeNameByInstance.get(instance) ?? instance,
-          chip: metric['chip'] ?? '',
-          driver: metric['chip_name'] ?? '',
-          instance,
-          powerWatts: powerByChip.get(key) ?? null,
-          powerMaxWatts: powerMaxByChip.get(key) ?? null,
-        };
-      })
-      .sort((a, b) => a.nodeName.localeCompare(b.nodeName) || a.chip.localeCompare(b.chip)),
+    source,
+    failed,
+    chips: [...unique.values()].sort(
+      (a, b) => a.nodeName.localeCompare(b.nodeName) || a.chip.localeCompare(b.chip)
+    ),
     fetchedAt: new Date().toISOString(),
   };
 }

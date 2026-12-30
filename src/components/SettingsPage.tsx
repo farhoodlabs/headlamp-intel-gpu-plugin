@@ -1,11 +1,9 @@
 /**
  * SettingsPage — plugin settings, shown under Settings → Plugins → intel-gpu.
  *
- * Headlamp owns the draft: it passes the current values in `data`, takes edits through
- * `onDataChange`, and writes them to the ConfigStore when the user presses Save. Nothing
- * is stored from here, so Cancel discards the edits.
+ * Keep incomplete edits in local state. Headlamp compares onDataChange values with
+ * the original configuration and writes to ConfigStore only on Save.
  */
-
 import { PluginSettingsDetailsProps } from '@kinvolk/headlamp-plugin/lib';
 import { NameValueTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
@@ -15,6 +13,7 @@ import {
   PrometheusConfig,
   validatePrometheusConfig,
 } from '../api/pluginConfig';
+import { useT } from '../i18n';
 
 // Headlamp does not publish its palette as CSS variables, so colours are inherited from
 // the active theme instead of being guessed here.
@@ -66,58 +65,72 @@ function Field({ id, label, value, placeholder, help, error, onChange }: FieldPr
 }
 
 export default function SettingsPage({ data, onDataChange }: PluginSettingsDetailsProps) {
-  const config: PrometheusConfig = data ?? {};
-  const errors = validatePrometheusConfig(config);
+  const t = useT();
+  const [saved] = React.useState(data);
+  const [config, setConfig] = React.useState<PrometheusConfig>(data ?? {});
+  const errors = validatePrometheusConfig(config, t);
 
-  const update = (field: keyof PrometheusConfig) => (value: string) =>
-    onDataChange?.({ ...config, [field]: value });
+  const update = (field: keyof PrometheusConfig) => (value: string) => {
+    const next = { ...config, [field]: value };
+    setConfig(next);
+    // Headlamp compares this value with the persisted config to enable Save.
+    if (Object.keys(validatePrometheusConfig(next)).length) {
+      // An unconfigured store starts at undefined. Passing {} would enable Save.
+      // The SDK types the setter more narrowly than its own initial state.
+      const restore = onDataChange as ((initial: typeof saved) => void) | undefined;
+      restore?.(saved);
+    } else onDataChange?.(next);
+  };
 
   return (
     <>
       <p>
-        The Metrics page reads GPU power from Prometheus. Leave these fields blank to try the usual
-        kube-prometheus-stack services:{' '}
+        {t(
+          'Metrics reads GPU power from Prometheus. Leave all fields blank to try these services.'
+        )}{' '}
         {DEFAULT_PROMETHEUS_SERVICES.map(s => `${s.namespace}/${s.service}`).join(', ')}.
       </p>
       <NameValueTable
         rows={[
           {
-            name: 'Prometheus namespace',
+            name: t('Prometheus namespace'),
             value: (
               <Field
                 id="intel-gpu-prometheus-namespace"
-                label="Prometheus namespace"
+                label={t('Prometheus namespace')}
                 value={config.prometheusNamespace ?? ''}
                 placeholder="observability"
-                help="Namespace the Prometheus service runs in."
+                help={t('Namespace the Prometheus service runs in.')}
                 error={errors.prometheusNamespace}
                 onChange={update('prometheusNamespace')}
               />
             ),
           },
           {
-            name: 'Prometheus service name',
+            name: t('Prometheus service name'),
             value: (
               <Field
                 id="intel-gpu-prometheus-service"
-                label="Prometheus service name"
+                label={t('Prometheus service name')}
                 value={config.prometheusService ?? ''}
                 placeholder="monitoring-kube-prometheus-prometheus"
-                help="Name of the Kubernetes Service."
+                help={t('Name of the Kubernetes Service.')}
                 error={errors.prometheusService}
                 onChange={update('prometheusService')}
               />
             ),
           },
           {
-            name: 'Prometheus port',
+            name: t('Prometheus port'),
             value: (
               <Field
                 id="intel-gpu-prometheus-port"
-                label="Prometheus port"
+                label={t('Prometheus port')}
                 value={config.prometheusPort ?? ''}
                 placeholder={DEFAULT_PROMETHEUS_PORT}
-                help={`Port number or name. Defaults to ${DEFAULT_PROMETHEUS_PORT}.`}
+                help={t('Port number or name. Defaults to {{port}}.', {
+                  port: DEFAULT_PROMETHEUS_PORT,
+                })}
                 error={errors.prometheusPort}
                 onChange={update('prometheusPort')}
               />
@@ -126,8 +139,7 @@ export default function SettingsPage({ data, onDataChange }: PluginSettingsDetai
         ]}
       />
       <p style={helpStyle}>
-        The configured service is tried first. If it does not answer, the plugin falls back to the
-        services above. Invalid settings are ignored.
+        {t('The configured service is tried first. Clear all fields to restore defaults.')}
       </p>
     </>
   );

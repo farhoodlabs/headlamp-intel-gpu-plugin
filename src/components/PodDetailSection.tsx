@@ -3,7 +3,6 @@
  *
  * index.tsx only mounts it for pods that request an Intel GPU resource.
  */
-
 import { NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
 import {
@@ -13,6 +12,7 @@ import {
   getPodProblem,
   IntelGpuPod,
 } from '../api/k8s';
+import { useT } from '../i18n';
 import { NodeLink } from './common/links';
 import { PodStatusLabel } from './common/PodStatusLabel';
 
@@ -37,15 +37,16 @@ function getResourceRows(pod: IntelGpuPod): Array<{ name: string; value: string 
 }
 
 export default function PodDetailSection({ pod }: { pod: IntelGpuPod }) {
+  const t = useT();
   const problem = getPodProblem(pod);
   return (
-    <SectionBox title="Intel GPU Resources">
+    <SectionBox title={t('Intel GPU Resources')}>
       <NameValueTable
         rows={[
-          { name: 'Status', value: <PodStatusLabel pod={pod} /> },
-          { name: 'Reason', value: problem?.reason, hide: !problem },
-          { name: 'Message', value: problem?.message, hide: !problem?.message },
-          { name: 'Node', value: <NodeLink name={pod.spec?.nodeName} /> },
+          { name: t('Status'), value: <PodStatusLabel pod={pod} /> },
+          { name: t('Reason'), value: problem?.reason, hide: !problem },
+          { name: t('Message'), value: problem?.message, hide: !problem?.message },
+          { name: t('Node'), value: <NodeLink name={pod.spec?.nodeName} /> },
           ...getResourceRows(pod),
         ]}
       />

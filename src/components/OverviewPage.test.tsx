@@ -26,6 +26,24 @@ const row = (title: string, name: string) =>
   section(title).getByText(name).nextElementSibling?.textContent;
 
 describe('OverviewPage', () => {
+  it.each([
+    ['0', '1 requested, 0 allocatable', '0'],
+    [undefined, '1 requested, allocatable unknown', 'Unknown'],
+  ])('preserves requests at allocatable %s', (slots, expected, free) => {
+    renderPage({
+      gpuNodes: [
+        makeNode('gpu-node-1', {
+          status: {
+            capacity: { 'gpu.intel.com/i915': '1' },
+            allocatable: slots ? { 'gpu.intel.com/i915': slots } : {},
+          },
+        }),
+      ],
+      gpuPods: [makePod()],
+    });
+    expect(row('GPU Allocation', 'Allocated')).toBe(expected);
+    expect(row('GPU Allocation', 'Free slots')).toBe(free);
+  });
   it('shows a loader while loading', () => {
     renderPage({ loading: true });
     expect(screen.getByRole('progressbar')).toHaveTextContent('Loading Intel GPU data...');

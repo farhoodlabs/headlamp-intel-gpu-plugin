@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fixed
+
+- Keep data and links separate for each selected cluster. Show unknown allocation when pod access is limited.
+- Retain requests when devices lose capacity and count free slots per node and driver.
+- Handle missing device plugin specs and ambiguous hardware counts without guessing.
+- Refresh table cells and links, include init container restarts, and count only active allocations in node details.
+- Preserve usable power readings after partial query failures and count each GPU once across duplicate scrapes.
+- Distinguish failed queries from access problems and keep invalid Prometheus settings out of Save.
+
+### Added
+
+- Support Intel GPU slots on WSL and Spanish translations on compatible Headlamp hosts.
+- Check real Headlamp table updates, strict TypeScript, release examples and screenshot metadata.
+
 ## 1.2.1 — 2026-12-30
 
 ### Changed

@@ -55,7 +55,7 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           npm run build
           npm run package
-          node scripts/prepare-release.mjs "intel-gpu-$VERSION.tar.gz"
+          node scripts/prepare-release.mjs "intel-gpu-$VERSION.tar.gz" "$RUNNER_TEMP/notes.md"
           npm run validate:artifacthub
           tar -tzf "intel-gpu-$VERSION.tar.gz" | tee /dev/stderr | grep -q '/main.js$'
 
@@ -70,7 +70,7 @@ jobs:
           # Name the commit: without --target, gh looks the tag up and fails if the API has not
           # caught up with the push yet.
           gh release create "v$VERSION" --target "$(git rev-parse HEAD)" \
-            --title "v$VERSION" --generate-notes "intel-gpu-$VERSION.tar.gz"
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "intel-gpu-$VERSION.tar.gz"
 
       - name: Prepare the version bump PR
         run: |

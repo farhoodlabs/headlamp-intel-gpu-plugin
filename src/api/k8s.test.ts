@@ -479,7 +479,13 @@ describe('getGpuAllocation', () => {
       makePod('two', { containers: [makeContainer('c', 'i915', '2')] }),
       makePod('exporter', { containers: [makeContainer('c', 'monitoring')] }),
     ];
-    expect(getGpuAllocation([node], pods)).toEqual({ used: 2, allocatable: 12 });
+    expect(getGpuAllocation([node], pods)).toEqual({
+      used: 2,
+      allocatable: 12,
+      free: 10,
+      deficit: 0,
+      incomplete: false,
+    });
   });
 
   it('ignores finished pods, unscheduled pods and pods on other nodes', () => {
@@ -490,7 +496,13 @@ describe('getGpuAllocation', () => {
       makePod('elsewhere', { nodeName: 'gpu-node-2' }),
       makePod('starting', { status: { phase: 'Pending' } }),
     ];
-    expect(getGpuAllocation([node], pods)).toEqual({ used: 1, allocatable: 12 });
+    expect(getGpuAllocation([node], pods)).toEqual({
+      used: 1,
+      allocatable: 12,
+      free: 11,
+      deficit: 0,
+      incomplete: false,
+    });
   });
 
   it('turns into a percentage of what can be allocated', () => {
@@ -693,4 +705,34 @@ describe('pluginStatusText', () => {
     };
     expect(pluginStatusText(plugin)).toBe('No nodes scheduled');
   });
+});
+
+it('preserves free capacity on healthy nodes and other drivers', () => {
+  const nodes = [
+    makeSharedGpuNode('a', {
+      status: { allocatable: { [INTEL_GPU_RESOURCE]: '0', [INTEL_GPU_XE_RESOURCE]: '3' } },
+    }),
+    makeSharedGpuNode('b'),
+  ];
+  const pods = [makePod('worker', { nodeName: 'a' })];
+  expect(getGpuAllocation(nodes, pods)).toMatchObject({ free: 15, deficit: 1, used: 1 });
+  expect(getGpuAllocation([makeSharedGpuNode('a', { status: {} })], pods).incomplete).toBe(true);
+});
+it('accounts for shared WSL slots', () => {
+  const r = { 'gpu.intel.com/dxg': '2' };
+  const node = makeSharedGpuNode('gpu-node-1', { status: { capacity: r, allocatable: r } });
+  expect(getNodeGpuSlots(node)).toBe(2);
+  expect(
+    getGpuAllocation([node], [makePod('compute', { containers: [makeContainer('c', 'dxg')] })])
+  ).toMatchObject({ used: 1, free: 1 });
+});
+it('counts restarts for init containers', () => {
+  const restart = { name: 'warmup', ready: false, restartCount: 5 };
+  expect(getPodRestarts(makePod('p', { status: { initContainerStatuses: [restart] } }))).toBe(5);
+});
+it('does not guess a physical count from ambiguous sharing configurations', () => {
+  const node = makeSharedGpuNode('gpu-node-1', { metadata: { name: 'gpu-node-1' } });
+  expect(getNodeGpuCount(node, [makeDevicePlugin({ spec: { sharedDevNum: 5 } })])).toBeNull();
+  expect(getNodeGpuCount(node, [makeDevicePlugin(), makeDevicePlugin()])).toBeNull();
+  expect(getNodeGpuCount(node, [{ metadata: { name: 'minimal' } }])).toBeNull();
 });

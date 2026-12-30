@@ -8,6 +8,8 @@
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import React, { createContext, useContext, useMemo } from 'react';
+import { english, Translate, useT } from '../i18n';
+import { useGpuCluster } from './cluster';
 import { GpuDevicePluginResource } from './GpuDevicePluginResource';
 import {
   filterGpuRequestingPods,
@@ -31,13 +33,17 @@ function getErrorStatus(error: unknown): number | undefined {
 }
 
 /** Says what could not be loaded and, for a permission problem, what to ask for. */
-export function describeListError(resource: string, error: unknown): string {
+export function describeListError(
+  resource: string,
+  error: unknown,
+  t: Translate = english
+): string {
   const status = getErrorStatus(error);
   if (status === 401 || status === 403) {
-    return `You do not have permission to list ${resource}.`;
+    return t('You do not have permission to list {{resource}}.', { resource });
   }
   const detail = error instanceof Error ? error.message : String(error);
-  return `Could not load ${resource}: ${detail}`;
+  return t('Could not load {{resource}}: {{detail}}', { resource, detail });
 }
 
 // ---------------------------------------------------------------------------
@@ -45,6 +51,7 @@ export function describeListError(resource: string, error: unknown): string {
 // ---------------------------------------------------------------------------
 
 interface ListResult<T> {
+  restricted?: boolean;
   items: T[];
   loading: boolean;
   error: string | null;
@@ -52,17 +59,20 @@ interface ListResult<T> {
 
 /** Nodes with an Intel GPU */
 export function useIntelGpuNodes(): ListResult<IntelGpuNode> {
-  const [nodes, error] = K8s.ResourceClasses.Node.useList();
+  const t = useT();
+  const cluster = useGpuCluster();
+  const [nodes, error] = K8s.ResourceClasses.Node.useList({ cluster });
   const items = useMemo(() => filterIntelGpuNodes((nodes ?? []).map(getRawObject)), [nodes]);
   return {
     items,
     loading: !nodes && !error,
-    error: error ? describeListError('nodes', error) : null,
+    error: error ? describeListError('nodes', error, t) : null,
   };
 }
 
 /** GPU pods on one node */
 export function useNodeGpuPods(nodeName: string, cluster?: string): ListResult<IntelGpuPod> {
+  const t = useT();
   const [pods, error] = K8s.ResourceClasses.Pod.useList({
     cluster,
     fieldSelector: `spec.nodeName=${nodeName}`,
@@ -72,7 +82,8 @@ export function useNodeGpuPods(nodeName: string, cluster?: string): ListResult<I
   return {
     items,
     loading: !pods && !error,
-    error: error ? describeListError('pods', error) : null,
+    restricted: K8s.cluster.getAllowedNamespaces(cluster).length > 0,
+    error: error ? describeListError('pods', error, t) : null,
   };
 }
 
@@ -98,6 +109,8 @@ export interface IntelGpuContextValue {
   pluginPods: IntelGpuPod[];
   /** True if a GpuDevicePlugin or a device plugin pod was found */
   pluginInstalled: boolean;
+  podScope: 'complete' | 'restricted' | 'unavailable';
+  nodeError: string | null;
 
   /** True until nodes and pods have either loaded or failed */
   loading: boolean;
@@ -120,43 +133,101 @@ function getCrdStatus(items: unknown[] | null, error: unknown): CrdStatus {
   return items ? 'available' : 'loading';
 }
 
-export function IntelGpuDataProvider({ children }: { children: React.ReactNode }) {
-  const nodes = useIntelGpuNodes();
-  const [allPods, podError] = K8s.ResourceClasses.Pod.useList({
+type Children = { children: React.ReactNode };
+
+function usePodData() {
+  const t = useT();
+  const cluster = useGpuCluster();
+  const result = K8s.ResourceClasses.Pod.useList({
+    cluster,
     refetchInterval: POD_REFRESH_INTERVAL_MS,
   });
-  const [allPlugins, pluginError] = GpuDevicePluginResource.useList();
+  const [allPods, error] = result;
+  const restricted = K8s.cluster.getAllowedNamespaces(cluster).length > 0;
+  const loading = !error && (!allPods || result.isLoading);
+  const podScope: IntelGpuContextValue['podScope'] =
+    error || loading ? 'unavailable' : restricted ? 'restricted' : 'complete';
+  const pods = useMemo(() => (allPods ?? []).map(getRawObject), [allPods]);
+  return {
+    pods,
+    podScope,
+    loading: Boolean(loading),
+    error: error ? describeListError('pods', error, t) : null,
+  };
+}
 
-  const { gpuPods, pluginPods } = useMemo(() => {
-    const pods = (allPods ?? []).map(getRawObject);
-    return { gpuPods: filterGpuRequestingPods(pods), pluginPods: filterIntelGpuPluginPods(pods) };
-  }, [allPods]);
-
+function usePluginData() {
+  const t = useT();
+  const cluster = useGpuCluster();
+  const [allPlugins, pluginError] = GpuDevicePluginResource.useList({ cluster });
   const devicePlugins = useMemo(
     () => (allPlugins ?? []).map(plugin => getRawObject(plugin) as GpuDevicePlugin),
     [allPlugins]
   );
-
   const crdStatus = getCrdStatus(allPlugins, pluginError);
-  const loading = nodes.loading || (!allPods && !podError);
-  const error =
-    [nodes.error, podError && describeListError('pods', podError)].filter(Boolean).join(' ') ||
-    null;
+  return {
+    devicePlugins,
+    crdStatus,
+    crdError: crdStatus === 'error' ? describeListError('GpuDevicePlugins', pluginError, t) : null,
+  };
+}
 
-  const value = useMemo<IntelGpuContextValue>(
-    () => ({
-      devicePlugins,
-      crdStatus,
-      crdError: crdStatus === 'error' ? describeListError('GpuDevicePlugins', pluginError) : null,
-      gpuNodes: nodes.items,
-      gpuPods,
-      pluginPods,
-      pluginInstalled: devicePlugins.length > 0 || pluginPods.length > 0,
-      loading,
-      error,
-    }),
-    [devicePlugins, crdStatus, pluginError, nodes.items, gpuPods, pluginPods, loading, error]
+type PluginData = ReturnType<typeof usePluginData>;
+const noPlugins: PluginData = { devicePlugins: [], crdStatus: 'loading', crdError: null };
+
+function PodDataProvider({
+  children,
+  plugins = noPlugins,
+  nodes,
+  daemonOnly,
+}: Children & {
+  plugins?: PluginData;
+  nodes?: ListResult<IntelGpuNode>;
+  daemonOnly?: boolean;
+}) {
+  const { pods, ...state } = usePodData();
+  const gpuPods = useMemo(
+    () => (daemonOnly ? [] : filterGpuRequestingPods(pods)),
+    [daemonOnly, pods]
   );
-
+  const needDaemonPods = plugins !== noPlugins;
+  const pluginPods = useMemo(
+    () => (needDaemonPods ? filterIntelGpuPluginPods(pods) : []),
+    [needDaemonPods, pods]
+  );
+  const value: IntelGpuContextValue = {
+    ...plugins,
+    ...state,
+    gpuPods,
+    pluginPods,
+    gpuNodes: nodes?.items ?? [],
+    nodeError: nodes?.error ?? null,
+    pluginInstalled: plugins.devicePlugins.length > 0 || pluginPods.length > 0,
+    loading: Boolean(nodes?.loading || state.loading),
+    error: [nodes?.error, state.error].filter(Boolean).join(' ') || null,
+  };
   return <IntelGpuContext.Provider value={value}>{children}</IntelGpuContext.Provider>;
+}
+
+export function IntelGpuDataProvider({ children }: Children) {
+  const nodes = useIntelGpuNodes();
+  const plugins = usePluginData();
+  return (
+    <PodDataProvider nodes={nodes} plugins={plugins}>
+      {children}
+    </PodDataProvider>
+  );
+}
+
+export function DevicePluginsProvider({ children }: Children) {
+  const plugins = usePluginData();
+  return (
+    <PodDataProvider plugins={plugins} daemonOnly>
+      {children}
+    </PodDataProvider>
+  );
+}
+
+export function GpuPodsProvider({ children }: Children) {
+  return <PodDataProvider>{children}</PodDataProvider>;
 }
