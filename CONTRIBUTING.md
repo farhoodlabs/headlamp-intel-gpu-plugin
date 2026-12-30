@@ -4,8 +4,7 @@ Contributions are welcome! Please follow these guidelines.
 
 ## Development Setup
 
-You need Node.js 22 to 25; `.nvmrc` pins the version CI uses. Headlamp's plugin CLI does not start on
-Node 26 yet ([#111](https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/issues/111)).
+You need Node.js 22 or later; `.nvmrc` pins the version CI uses.
 
 ```bash
 nvm use
