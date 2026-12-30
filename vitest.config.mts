@@ -5,9 +5,15 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
-    exclude: ['e2e/**', 'node_modules/**'],
     env: {
       NODE_ENV: 'test',
+    },
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}'],
+      reporter: ['text', 'text-summary'],
+      thresholds: { lines: 80, statements: 80, functions: 80, branches: 70 },
     },
   },
 });
