@@ -1,59 +1,109 @@
 /**
- * IntelGpuDataContext — shared data provider for Intel GPU device plugin resources.
+ * IntelGpuDataContext — the cluster data the plugin's pages share.
  *
- * Wraps K8s hook calls and ApiProxy requests, providing filtered Intel GPU
- * resources to all child pages through React context, avoiding prop drilling
- * and duplicate API calls.
+ * Nodes and GpuDevicePlugins change rarely, so Headlamp watches them. Pods are polled:
+ * GPU pods can be in any namespace, and a watch on every pod in a busy cluster gets an
+ * event several times a second.
  */
 
-import { ApiProxy, K8s } from '@kinvolk/headlamp-plugin/lib';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
+import React, { createContext, useContext, useMemo } from 'react';
+import { GpuDevicePluginResource } from './GpuDevicePluginResource';
 import {
   filterGpuRequestingPods,
   filterIntelGpuNodes,
   filterIntelGpuPluginPods,
+  getRawObject,
   GpuDevicePlugin,
-  INTEL_DEVICE_PLUGIN_API_GROUP,
-  INTEL_DEVICE_PLUGIN_API_VERSION,
   IntelGpuNode,
   IntelGpuPod,
-  isGpuDevicePlugin,
-  isKubeList,
 } from './k8s';
 
+export const POD_REFRESH_INTERVAL_MS = 30_000;
+
 // ---------------------------------------------------------------------------
-// Context shape
+// Errors
 // ---------------------------------------------------------------------------
 
-export interface IntelGpuContextValue {
-  /** GpuDevicePlugin CRD instances — one per GPU type/config */
-  devicePlugins: GpuDevicePlugin[];
-  /** True if at least one GpuDevicePlugin CR exists */
-  pluginInstalled: boolean;
+function getErrorStatus(error: unknown): number | undefined {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : undefined;
+}
 
-  /** Nodes that have Intel GPU resources or labels */
-  gpuNodes: IntelGpuNode[];
+/** Says what could not be loaded and, for a permission problem, what to ask for. */
+export function describeListError(resource: string, error: unknown): string {
+  const status = getErrorStatus(error);
+  if (status === 401 || status === 403) {
+    return `You do not have permission to list ${resource}.`;
+  }
+  const detail = error instanceof Error ? error.message : String(error);
+  return `Could not load ${resource}: ${detail}`;
+}
 
-  /** Pods requesting Intel GPU resources */
-  gpuPods: IntelGpuPod[];
+// ---------------------------------------------------------------------------
+// Hooks
+// ---------------------------------------------------------------------------
 
-  /** Intel GPU device plugin daemon pods */
-  pluginPods: IntelGpuPod[];
-
-  /** True if the GpuDevicePlugin CRD is available on the cluster */
-  crdAvailable: boolean;
-
-  /** Loading / error state */
+interface ListResult<T> {
+  items: T[];
   loading: boolean;
   error: string | null;
+}
 
-  /** Manual refresh trigger */
-  refresh: () => void;
+/** Nodes with an Intel GPU */
+export function useIntelGpuNodes(): ListResult<IntelGpuNode> {
+  const [nodes, error] = K8s.ResourceClasses.Node.useList();
+  const items = useMemo(() => filterIntelGpuNodes((nodes ?? []).map(getRawObject)), [nodes]);
+  return {
+    items,
+    loading: !nodes && !error,
+    error: error ? describeListError('nodes', error) : null,
+  };
+}
+
+/** GPU pods on one node */
+export function useNodeGpuPods(nodeName: string, cluster?: string): ListResult<IntelGpuPod> {
+  const [pods, error] = K8s.ResourceClasses.Pod.useList({
+    cluster,
+    fieldSelector: `spec.nodeName=${nodeName}`,
+    refetchInterval: POD_REFRESH_INTERVAL_MS,
+  });
+  const items = useMemo(() => filterGpuRequestingPods((pods ?? []).map(getRawObject)), [pods]);
+  return {
+    items,
+    loading: !pods && !error,
+    error: error ? describeListError('pods', error) : null,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Context
 // ---------------------------------------------------------------------------
+
+/** "missing" means the API server says the CRD is not installed; any other failure is "error". */
+export type CrdStatus = 'loading' | 'available' | 'missing' | 'error';
+
+export interface IntelGpuContextValue {
+  /** GpuDevicePlugin resources, usually one per GPU type or configuration */
+  devicePlugins: GpuDevicePlugin[];
+  crdStatus: CrdStatus;
+  /** Why the GpuDevicePlugins could not be listed, when crdStatus is "error" */
+  crdError: string | null;
+
+  /** Nodes with an Intel GPU */
+  gpuNodes: IntelGpuNode[];
+  /** Pods requesting any Intel GPU resource, including monitoring-only ones */
+  gpuPods: IntelGpuPod[];
+  /** Pods of the device plugin's own DaemonSet */
+  pluginPods: IntelGpuPod[];
+  /** True if a GpuDevicePlugin or a device plugin pod was found */
+  pluginInstalled: boolean;
+
+  /** True until nodes and pods have either loaded or failed */
+  loading: boolean;
+  /** Why nodes or pods could not be listed */
+  error: string | null;
+}
 
 const IntelGpuContext = createContext<IntelGpuContextValue | null>(null);
 
@@ -65,189 +115,47 @@ export function useIntelGpuContext(): IntelGpuContextValue {
   return ctx;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-const DEFAULT_REQUEST_TIMEOUT_MS = 2_000;
-
-/** Wraps a promise with a timeout, rejecting if it doesn't settle within ms. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(`Request timed out after ${ms}ms`)), ms)
-    ),
-  ]);
+function getCrdStatus(items: unknown[] | null, error: unknown): CrdStatus {
+  if (error) return getErrorStatus(error) === 404 ? 'missing' : 'error';
+  return items ? 'available' : 'loading';
 }
 
-/** Extract raw Kubernetes JSON from Headlamp KubeObject wrappers. */
-const extractJsonData = (items: unknown[]): unknown[] =>
-  items.map(item =>
-    item && typeof item === 'object' && 'jsonData' in item
-      ? (item as { jsonData: unknown }).jsonData
-      : item
-  );
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
-
 export function IntelGpuDataProvider({ children }: { children: React.ReactNode }) {
-  // K8s resource hooks — headlamp re-fetches on cluster context changes
-  const [allNodes, nodeError] = K8s.ResourceClasses.Node.useList();
-  const [allPods, podError] = K8s.ResourceClasses.Pod.useList({ namespace: '' });
+  const nodes = useIntelGpuNodes();
+  const [allPods, podError] = K8s.ResourceClasses.Pod.useList({
+    refetchInterval: POD_REFRESH_INTERVAL_MS,
+  });
+  const [allPlugins, pluginError] = GpuDevicePluginResource.useList();
 
-  // Async state for CRD resources
-  const [devicePlugins, setDevicePlugins] = useState<GpuDevicePlugin[]>([]);
-  const [pluginPods, setPluginPods] = useState<IntelGpuPod[]>([]);
-  const [crdAvailable, setCrdAvailable] = useState(false);
-  const [asyncLoading, setAsyncLoading] = useState(true);
-  const [asyncError, setAsyncError] = useState<string | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  const refresh = useCallback(() => {
-    setRefreshKey(k => k + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function fetchAsync() {
-      setAsyncLoading(true);
-      setAsyncError(null);
-
-      try {
-        // GpuDevicePlugin CRDs — graceful degradation if CRD not installed
-        try {
-          const pluginList = await withTimeout(
-            ApiProxy.request(
-              `/apis/${INTEL_DEVICE_PLUGIN_API_GROUP}/${INTEL_DEVICE_PLUGIN_API_VERSION}/gpudeviceplugins`
-            ),
-            DEFAULT_REQUEST_TIMEOUT_MS
-          );
-          if (!cancelled && isKubeList(pluginList)) {
-            setCrdAvailable(true);
-            setDevicePlugins(pluginList.items.filter(isGpuDevicePlugin));
-          }
-        } catch {
-          if (!cancelled) {
-            setCrdAvailable(false);
-            setDevicePlugins([]);
-          }
-        }
-
-        // Intel GPU plugin DaemonSet pods — look across all namespaces
-        // The device plugin is commonly deployed in kube-system but may vary
-        const pluginPodSelectors = [
-          // Intel device plugins operator deployment
-          `/api/v1/pods?labelSelector=${encodeURIComponent('app=intel-gpu-plugin')}`,
-          // Alternative: by component label
-          `/api/v1/pods?labelSelector=${encodeURIComponent(
-            'app.kubernetes.io/name=intel-gpu-plugin'
-          )}`,
-          // Intel device plugins from inteldeviceplugins-system namespace
-          '/api/v1/namespaces/inteldeviceplugins-system/pods',
-        ];
-
-        const foundPluginPods: IntelGpuPod[] = [];
-
-        for (const url of pluginPodSelectors) {
-          try {
-            const list = await withTimeout(ApiProxy.request(url), DEFAULT_REQUEST_TIMEOUT_MS);
-            if (!cancelled && isKubeList(list)) {
-              const gpuPluginPods = filterIntelGpuPluginPods(list.items);
-              foundPluginPods.push(...gpuPluginPods);
-            }
-          } catch {
-            // Silently ignore — some selectors may not match
-          }
-        }
-
-        // Deduplicate by pod UID
-        const seen = new Set<string>();
-        const uniquePluginPods = foundPluginPods.filter(p => {
-          const uid = p.metadata.uid;
-          if (!uid || seen.has(uid)) return false;
-          seen.add(uid);
-          return true;
-        });
-
-        if (!cancelled) setPluginPods(uniquePluginPods);
-      } catch (err: unknown) {
-        if (!cancelled) {
-          setAsyncError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (!cancelled) setAsyncLoading(false);
-      }
-    }
-
-    void fetchAsync();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
-
-  // ---------------------------------------------------------------------------
-  // Derived / filtered values — memoized to avoid recomputation on every render
-  //
-  // Headlamp useList() returns KubeObject class instances that store raw
-  // Kubernetes JSON under `.jsonData`. Extract jsonData so our plain-object
-  // type helpers work correctly.
-  // ---------------------------------------------------------------------------
-
-  const gpuNodes = useMemo(() => {
-    if (!allNodes) return [];
-    return filterIntelGpuNodes(extractJsonData(allNodes as unknown[]));
-  }, [allNodes]);
-
-  const gpuPods = useMemo(() => {
-    if (!allPods) return [];
-    return filterGpuRequestingPods(extractJsonData(allPods as unknown[]));
+  const { gpuPods, pluginPods } = useMemo(() => {
+    const pods = (allPods ?? []).map(getRawObject);
+    return { gpuPods: filterGpuRequestingPods(pods), pluginPods: filterIntelGpuPluginPods(pods) };
   }, [allPods]);
 
-  // ---------------------------------------------------------------------------
-  // Combined loading / error state
-  // ---------------------------------------------------------------------------
+  const devicePlugins = useMemo(
+    () => (allPlugins ?? []).map(plugin => getRawObject(plugin) as GpuDevicePlugin),
+    [allPlugins]
+  );
 
-  const loading = asyncLoading || !allNodes || !allPods;
-
-  const errors: string[] = [];
-  if (nodeError) errors.push(String(nodeError));
-  if (podError) errors.push(String(podError));
-  if (asyncError) errors.push(asyncError);
-  const error = errors.length > 0 ? errors.join('; ') : null;
-
-  const pluginInstalled = devicePlugins.length > 0 || pluginPods.length > 0;
-
-  // ---------------------------------------------------------------------------
-  // Memoized context value
-  // ---------------------------------------------------------------------------
+  const crdStatus = getCrdStatus(allPlugins, pluginError);
+  const loading = nodes.loading || (!allPods && !podError);
+  const error =
+    [nodes.error, podError && describeListError('pods', podError)].filter(Boolean).join(' ') ||
+    null;
 
   const value = useMemo<IntelGpuContextValue>(
     () => ({
       devicePlugins,
-      pluginInstalled,
-      gpuNodes,
+      crdStatus,
+      crdError: crdStatus === 'error' ? describeListError('GpuDevicePlugins', pluginError) : null,
+      gpuNodes: nodes.items,
       gpuPods,
       pluginPods,
-      crdAvailable,
+      pluginInstalled: devicePlugins.length > 0 || pluginPods.length > 0,
       loading,
       error,
-      refresh,
     }),
-    [
-      devicePlugins,
-      pluginInstalled,
-      gpuNodes,
-      gpuPods,
-      pluginPods,
-      crdAvailable,
-      loading,
-      error,
-      refresh,
-    ]
+    [devicePlugins, crdStatus, pluginError, nodes.items, gpuPods, pluginPods, loading, error]
   );
 
   return <IntelGpuContext.Provider value={value}>{children}</IntelGpuContext.Provider>;

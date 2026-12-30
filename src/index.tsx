@@ -1,14 +1,11 @@
 /**
  * intel-gpu-plugin — entry point.
  *
- * Registers sidebar entries, routes, detail view sections, and table column
- * processors for Intel GPU device plugin visibility in Headlamp.
- *
- * Surfaces Intel GPU information in the following places:
- *   - Dedicated sidebar section: Overview / Device Plugins / Nodes / Pods / Metrics
- *   - Native Node detail page: Intel GPU section (capacity, utilization, pods)
- *   - Native Pod detail page: GPU resource requests per container
- *   - Native Nodes table: GPU Type and GPU Devices columns
+ *   - Sidebar section: Overview / Device Plugins / GPU Nodes / GPU Pods / Metrics
+ *   - Node page: Intel GPU section, for nodes with an Intel GPU
+ *   - Pod page: GPU requests per container, for pods that request one
+ *   - Nodes table: Intel GPU column
+ *   - Plugin settings: where to find Prometheus
  */
 
 import {
@@ -20,9 +17,10 @@ import {
 } from '@kinvolk/headlamp-plugin/lib';
 import React from 'react';
 import { IntelGpuDataProvider } from './api/IntelGpuDataContext';
+import { getRawObject, isGpuRequestingPod, isIntelGpuNode } from './api/k8s';
 import { PLUGIN_NAME } from './api/pluginConfig';
 import DevicePluginsPage from './components/DevicePluginsPage';
-import { buildNodeGpuColumns } from './components/integrations/NodeColumns';
+import { intelGpuNodeColumn } from './components/integrations/NodeColumns';
 import MetricsPage from './components/MetricsPage';
 import NodeDetailSection from './components/NodeDetailSection';
 import NodesPage from './components/NodesPage';
@@ -38,7 +36,7 @@ import SettingsPage from './components/SettingsPage';
 registerSidebarEntry({
   parent: null,
   name: 'intel-gpu',
-  label: 'intel-gpu',
+  label: 'Intel GPU',
   url: '/intel-gpu',
   icon: 'mdi:gpu',
 });
@@ -85,12 +83,14 @@ registerSidebarEntry({
 
 // ---------------------------------------------------------------------------
 // Routes
+//
+// Headlamp shows `name` in the browser's title, and <Link routeName> looks routes up by it.
 // ---------------------------------------------------------------------------
 
 registerRoute({
   path: '/intel-gpu',
   sidebar: 'intel-gpu-overview',
-  name: 'intel-gpu-overview',
+  name: 'Intel GPU Overview',
   exact: true,
   component: () => (
     <IntelGpuDataProvider>
@@ -102,7 +102,7 @@ registerRoute({
 registerRoute({
   path: '/intel-gpu/device-plugins',
   sidebar: 'intel-gpu-device-plugins',
-  name: 'intel-gpu-device-plugins',
+  name: 'Intel GPU Device Plugins',
   exact: true,
   component: () => (
     <IntelGpuDataProvider>
@@ -114,7 +114,7 @@ registerRoute({
 registerRoute({
   path: '/intel-gpu/nodes',
   sidebar: 'intel-gpu-nodes',
-  name: 'intel-gpu-nodes',
+  name: 'Intel GPU Nodes',
   exact: true,
   component: () => (
     <IntelGpuDataProvider>
@@ -126,7 +126,7 @@ registerRoute({
 registerRoute({
   path: '/intel-gpu/pods',
   sidebar: 'intel-gpu-pods',
-  name: 'intel-gpu-pods',
+  name: 'Intel GPU Pods',
   exact: true,
   component: () => (
     <IntelGpuDataProvider>
@@ -138,51 +138,37 @@ registerRoute({
 registerRoute({
   path: '/intel-gpu/metrics',
   sidebar: 'intel-gpu-metrics',
-  name: 'intel-gpu-metrics',
+  name: 'Intel GPU Metrics',
   exact: true,
-  component: () => (
-    <IntelGpuDataProvider>
-      <MetricsPage />
-    </IntelGpuDataProvider>
-  ),
+  component: () => <MetricsPage />,
 });
 
 // ---------------------------------------------------------------------------
-// Detail view section — Node pages
-// Inject Intel GPU section into native Node detail page for GPU nodes.
+// Sections on Headlamp's own Node and Pod pages
+//
+// Headlamp offers every resource to every section, so check before mounting anything
+// that fetches data.
 // ---------------------------------------------------------------------------
 
 registerDetailsViewSection(({ resource }) => {
   if (resource?.kind !== 'Node') return null;
-
-  return (
-    <IntelGpuDataProvider>
-      <NodeDetailSection resource={resource} />
-    </IntelGpuDataProvider>
-  );
+  const node = getRawObject(resource);
+  return isIntelGpuNode(node) ? <NodeDetailSection node={node} cluster={resource.cluster} /> : null;
 });
-
-// ---------------------------------------------------------------------------
-// Detail view section — Pod pages
-// Inject Intel GPU resource section into native Pod detail page for GPU pods.
-// ---------------------------------------------------------------------------
 
 registerDetailsViewSection(({ resource }) => {
   if (resource?.kind !== 'Pod') return null;
-  return <PodDetailSection resource={resource} />;
+  const pod = getRawObject(resource);
+  return isGpuRequestingPod(pod) ? <PodDetailSection pod={pod} /> : null;
 });
 
 // ---------------------------------------------------------------------------
-// Table column processors — native Nodes table
-// Appends GPU Type and GPU Devices columns.
+// Column in Headlamp's own Nodes table
 // ---------------------------------------------------------------------------
 
-registerResourceTableColumnsProcessor(({ id, columns }) => {
-  if (id === 'headlamp-nodes') {
-    return [...columns, ...buildNodeGpuColumns()];
-  }
-  return columns;
-});
+registerResourceTableColumnsProcessor(({ id, columns }) =>
+  id === 'headlamp-nodes' ? [...columns, intelGpuNodeColumn] : columns
+);
 
 // ---------------------------------------------------------------------------
 // Plugin settings — where to find Prometheus

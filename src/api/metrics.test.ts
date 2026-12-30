@@ -12,7 +12,12 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
 }));
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
-import { fetchGpuMetrics, getCheckedServicesDescription } from './metrics';
+import {
+  fetchGpuMetrics,
+  formatPercent,
+  formatWatts,
+  getCheckedServicesDescription,
+} from './metrics';
 import {
   DEFAULT_PROMETHEUS_SERVICES,
   getPrometheusServiceCandidates,
@@ -377,5 +382,106 @@ describe('metrics — fetchGpuMetrics discovery', () => {
     const result = await fetchGpuMetrics();
     expect(result).not.toBeNull();
     expect(result!.chips).toHaveLength(1);
+  });
+});
+
+describe('metrics — fetchGpuMetrics results', () => {
+  type Sample = [labels: Record<string, string>, value: string];
+
+  /** Answers each query by what it asks for, so tests do not depend on request order */
+  function mockPrometheus(samples: Record<'chips' | 'power' | 'limit' | 'names', Sample[]>) {
+    const requested: string[] = [];
+    vi.mocked(ApiProxy.request).mockImplementation(async path => {
+      const query = decodeURIComponent(String(path).split('query=')[1]);
+      requested.push(query);
+      const kind = query.startsWith('rate(')
+        ? 'power'
+        : query.startsWith('node_hwmon_power_max_watt')
+        ? 'limit'
+        : query.startsWith('node_hwmon_chip_names')
+        ? 'chips'
+        : query.startsWith('node_uname_info')
+        ? 'names'
+        : null;
+      const result = kind
+        ? samples[kind].map(([metric, value]) => ({ metric, value: [0, value] }))
+        : [];
+      return { status: 'success', data: { resultType: 'vector', result } };
+    });
+    return requested;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prometheusConfigStore.get).mockReturnValue({});
+  });
+
+  it('keeps identical GPUs in different nodes apart', async () => {
+    // The same hardware in each node gives the same PCI path in the chip label.
+    const chip = '0000:02:01_0_0000:03:00_0';
+    const on = (instance: string) => ({ chip, instance, chip_name: 'i915', sensor: 'energy1' });
+    mockPrometheus({
+      chips: [
+        [on('a:9100'), '1'],
+        [on('b:9100'), '1'],
+        [on('c:9100'), '1'],
+      ],
+      power: [
+        [on('a:9100'), '19.8'],
+        [on('b:9100'), '16.77'],
+        [on('c:9100'), '13.22'],
+      ],
+      limit: [
+        [on('a:9100'), '31.25'],
+        [on('b:9100'), '75'],
+      ],
+      names: [
+        [{ instance: 'a:9100', nodename: 'node-3' }, '1'],
+        [{ instance: 'b:9100', nodename: 'node-1' }, '1'],
+      ],
+    });
+
+    const metrics = await fetchGpuMetrics();
+    expect(metrics?.chips.map(c => [c.nodeName, c.powerWatts, c.powerMaxWatts])).toEqual([
+      ['c:9100', 13.22, null],
+      ['node-1', 16.77, 75],
+      ['node-3', 19.8, 31.25],
+    ]);
+  });
+
+  it('reads Xe GPUs and uses the whole-card sensor', async () => {
+    const xe = (sensor: string) => ({ chip: 'pci0', instance: 'a:9100', chip_name: 'xe', sensor });
+    const requested = mockPrometheus({
+      chips: [[xe(''), '1']],
+      power: [
+        [xe('energy2'), '80'],
+        [xe('energy1'), '110'],
+      ],
+      limit: [
+        [xe('power2'), '150'],
+        [xe('power1'), '190'],
+      ],
+      names: [],
+    });
+
+    const metrics = await fetchGpuMetrics();
+    expect(metrics?.chips).toEqual([
+      expect.objectContaining({ driver: 'xe', powerWatts: 110, powerMaxWatts: 190 }),
+    ]);
+    expect(requested).toContain('node_hwmon_chip_names{chip_name=~"i915|xe"}');
+  });
+
+  it('reports no value when Prometheus has too little history', async () => {
+    const labels = { chip: 'pci0', instance: 'a:9100', chip_name: 'i915' };
+    mockPrometheus({ chips: [[labels, '1']], power: [[labels, 'NaN']], limit: [], names: [] });
+    expect((await fetchGpuMetrics())?.chips[0].powerWatts).toBeNull();
+  });
+});
+
+describe('metrics — formatting', () => {
+  it('formats watts and percentages', () => {
+    expect(formatWatts(13.249)).toBe('13.2 W');
+    expect(formatPercent(13, 26)).toBe('50%');
+    expect(formatPercent(13, 0)).toBe('—');
   });
 });

@@ -1,220 +1,159 @@
 /**
- * DevicePluginsPage — lists all GpuDevicePlugin CRD instances.
- *
- * Shows configuration details for each Intel GPU device plugin deployment,
- * including spec and status information.
+ * DevicePluginsPage — configuration and status of each GpuDevicePlugin, and the pods it runs.
  */
 
 import {
+  Link,
   Loader,
   NameValueTable,
   SectionBox,
   SectionHeader,
-  SimpleTable,
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
 import { useIntelGpuContext } from '../api/IntelGpuDataContext';
-import { formatAge, isPodReady, pluginStatusText, pluginStatusToStatus } from '../api/k8s';
+import { formatAge, GpuDevicePlugin, pluginStatusText, pluginStatusToStatus } from '../api/k8s';
+import { NodeLink } from './common/links';
+import { Message } from './common/Message';
+import { PluginPodsTable } from './common/PluginPodsTable';
+
+function formatToleration(toleration: {
+  key?: string;
+  operator?: string;
+  value?: string;
+  effect?: string;
+}): string {
+  const { key, operator, value, effect } = toleration;
+  const match = operator === 'Exists' || !value ? key ?? 'any taint' : `${key}=${value}`;
+  return effect ? `${match}:${effect}` : match;
+}
+
+function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
+  const { spec, status } = plugin;
+  const daemonSet = status?.controlledDaemonSet;
+  const nodeNames = status?.nodeNames ?? [];
+  const nodeSelector = Object.entries(spec.nodeSelector ?? {});
+
+  return (
+    <SectionBox title={`GpuDevicePlugin: ${plugin.metadata.name}`}>
+      <NameValueTable
+        rows={[
+          {
+            name: 'Status',
+            value: (
+              <StatusLabel status={pluginStatusToStatus(plugin)}>
+                {pluginStatusText(plugin)}
+              </StatusLabel>
+            ),
+          },
+          { name: 'Image', value: spec.image ?? '—' },
+          {
+            name: 'DaemonSet',
+            value: daemonSet?.name && (
+              <Link
+                routeName="DaemonSet"
+                params={{ namespace: daemonSet.namespace, name: daemonSet.name }}
+              >
+                {daemonSet.namespace}/{daemonSet.name}
+              </Link>
+            ),
+            hide: !daemonSet?.name,
+          },
+          {
+            name: 'Nodes',
+            value: nodeNames.map((name, i) => (
+              <React.Fragment key={name}>
+                {i > 0 && ', '}
+                <NodeLink name={name} />
+              </React.Fragment>
+            )),
+            hide: nodeNames.length === 0,
+          },
+          {
+            name: 'Node Selector',
+            value: nodeSelector.map(([key, value]) => `${key}=${value}`).join(', ') || '—',
+          },
+          {
+            name: 'Tolerations',
+            value: (spec.tolerations ?? []).map(formatToleration).join(', '),
+            hide: !spec.tolerations?.length,
+          },
+          { name: 'Containers per GPU', value: String(spec.sharedDevNum ?? 1) },
+          { name: 'Allocation Policy', value: spec.preferredAllocationPolicy ?? 'none' },
+          {
+            name: 'Monitoring',
+            value: spec.enableMonitoring
+              ? `Enabled${spec.monitoringMode ? ` (${spec.monitoringMode})` : ''}`
+              : 'Disabled',
+          },
+          { name: 'Only these device IDs', value: spec.allowIDs, hide: !spec.allowIDs },
+          { name: 'Except these device IDs', value: spec.denyIDs, hide: !spec.denyIDs },
+          { name: 'By-path Mode', value: spec.bypathMode, hide: !spec.bypathMode },
+          {
+            name: 'Resource Manager',
+            value: spec.resourceManager ? 'Enabled' : 'Disabled',
+            hide: spec.resourceManager === undefined,
+          },
+          { name: 'Log Level', value: String(spec.logLevel), hide: spec.logLevel === undefined },
+          { name: 'Age', value: formatAge(plugin.metadata.creationTimestamp) },
+        ]}
+      />
+    </SectionBox>
+  );
+}
 
 export default function DevicePluginsPage() {
-  const { devicePlugins, pluginPods, crdAvailable, loading, error, refresh } = useIntelGpuContext();
+  const { devicePlugins, pluginPods, crdStatus, crdError, loading, error } = useIntelGpuContext();
 
-  if (loading) {
-    return <Loader title="Loading device plugin data..." />;
-  }
+  if (loading) return <Loader title="Loading device plugin data..." />;
 
   return (
     <>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-        }}
-      >
-        <SectionHeader title="Intel GPU — Device Plugins" />
-        <button
-          onClick={refresh}
-          aria-label="Refresh device plugin data"
-          style={{
-            padding: '6px 16px',
-            backgroundColor: 'transparent',
-            color: 'var(--mui-palette-primary-main, #0071c5)',
-            border: '1px solid var(--mui-palette-primary-main, #0071c5)',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '13px',
-            fontWeight: 500,
-          }}
-        >
-          Refresh
-        </button>
-      </div>
+      <SectionHeader title="Intel GPU — Device Plugins" />
 
-      {error && (
-        <SectionBox title="Error">
-          <NameValueTable
-            rows={[{ name: 'Status', value: <StatusLabel status="error">{error}</StatusLabel> }]}
-          />
-        </SectionBox>
+      {error && <Message title="Error" status="error" message={error} />}
+
+      {crdStatus === 'loading' && <Loader title="Loading GpuDevicePlugins..." />}
+
+      {crdStatus === 'error' && (
+        <Message title="GpuDevicePlugins Not Loaded" status="error" message={crdError ?? ''} />
       )}
 
-      {!crdAvailable && (
-        <SectionBox title="CRD Not Available">
-          <NameValueTable
-            rows={[
-              {
-                name: 'Status',
-                value: (
-                  <StatusLabel status="warning">
-                    GpuDevicePlugin CRD (deviceplugin.intel.com/v1) is not installed
-                  </StatusLabel>
-                ),
-              },
-              {
-                name: 'Note',
-                value:
-                  'Install the Intel Device Plugins Operator to manage GpuDevicePlugin resources. ' +
-                  'Plugin daemon pods are shown below if detected.',
-              },
-            ]}
-          />
-        </SectionBox>
+      {crdStatus === 'missing' && (
+        <Message
+          title="CRD Not Available"
+          status="warning"
+          message="GpuDevicePlugin CRD (deviceplugin.intel.com/v1) is not installed"
+          details={[
+            {
+              name: 'Note',
+              value:
+                'Install the Intel Device Plugins Operator to manage GpuDevicePlugin resources. ' +
+                'Plugin daemon pods are shown below if detected.',
+            },
+          ]}
+        />
       )}
 
-      {/* GpuDevicePlugin CRD instances */}
-      {crdAvailable && devicePlugins.length === 0 && (
-        <SectionBox title="No Device Plugins">
-          <NameValueTable
-            rows={[
-              {
-                name: 'Status',
-                value: (
-                  <StatusLabel status="warning">
-                    No GpuDevicePlugin resources found on this cluster
-                  </StatusLabel>
-                ),
-              },
-              {
-                name: 'Create',
-                value:
-                  'kubectl apply -f gpudeviceplugin.yaml (see Intel documentation for configuration)',
-              },
-            ]}
-          />
-        </SectionBox>
+      {crdStatus === 'available' && devicePlugins.length === 0 && (
+        <Message
+          title="No Device Plugins"
+          status="warning"
+          message="No GpuDevicePlugin resources found on this cluster"
+          details={[
+            {
+              name: 'Create one',
+              value: 'Apply a GpuDevicePlugin manifest; see the Intel documentation for examples.',
+            },
+          ]}
+        />
       )}
 
       {devicePlugins.map(plugin => (
-        <SectionBox
-          key={plugin.metadata.uid ?? plugin.metadata.name}
-          title={`GpuDevicePlugin: ${plugin.metadata.name}`}
-        >
-          <NameValueTable
-            rows={[
-              {
-                name: 'Status',
-                value: (
-                  <StatusLabel status={pluginStatusToStatus(plugin)}>
-                    {pluginStatusText(plugin)}
-                  </StatusLabel>
-                ),
-              },
-              {
-                name: 'Image',
-                value: plugin.spec.image ?? '—',
-              },
-              {
-                name: 'Shared Devices/Node',
-                value: String(plugin.spec.sharedDevNum ?? 1),
-              },
-              {
-                name: 'Allocation Policy',
-                value: plugin.spec.preferredAllocationPolicy ?? 'default',
-              },
-              {
-                name: 'Monitoring',
-                value: plugin.spec.enableMonitoring ? (
-                  <StatusLabel status="success">Enabled</StatusLabel>
-                ) : (
-                  <StatusLabel status="warning">Disabled</StatusLabel>
-                ),
-              },
-              {
-                name: 'Resource Manager',
-                value: plugin.spec.resourceManager ? 'Enabled' : 'Disabled',
-              },
-              {
-                name: 'Desired Nodes',
-                value: String(plugin.status?.desiredNumberScheduled ?? '—'),
-              },
-              {
-                name: 'Ready Nodes',
-                value: String(plugin.status?.numberReady ?? '—'),
-              },
-              ...(plugin.status?.numberUnavailable
-                ? [
-                    {
-                      name: 'Unavailable Nodes',
-                      value: (
-                        <StatusLabel status="error">{plugin.status.numberUnavailable}</StatusLabel>
-                      ),
-                    },
-                  ]
-                : []),
-              {
-                name: 'Node Selector',
-                value: plugin.spec.nodeSelector
-                  ? Object.entries(plugin.spec.nodeSelector)
-                      .map(([k, v]) => `${k}=${v}`)
-                      .join(', ')
-                  : '—',
-              },
-              {
-                name: 'Age',
-                value: formatAge(plugin.metadata.creationTimestamp),
-              },
-            ]}
-          />
-        </SectionBox>
+        <DevicePluginCard key={plugin.metadata.uid ?? plugin.metadata.name} plugin={plugin} />
       ))}
 
-      {/* Plugin daemon pods */}
-      {pluginPods.length > 0 && (
-        <SectionBox title="Plugin Daemon Pods">
-          <SimpleTable
-            columns={[
-              { label: 'Name', getter: p => p.metadata.name },
-              { label: 'Namespace', getter: p => p.metadata.namespace ?? '—' },
-              { label: 'Node', getter: p => p.spec?.nodeName ?? '—' },
-              {
-                label: 'Ready',
-                getter: p => (
-                  <StatusLabel status={isPodReady(p) ? 'success' : 'warning'}>
-                    {isPodReady(p) ? 'Ready' : p.status?.phase ?? 'Unknown'}
-                  </StatusLabel>
-                ),
-              },
-              {
-                label: 'Restarts',
-                getter: p => {
-                  const restarts =
-                    p.status?.containerStatuses?.reduce((sum, c) => sum + c.restartCount, 0) ?? 0;
-                  return restarts > 0 ? (
-                    <StatusLabel status="warning">{restarts}</StatusLabel>
-                  ) : (
-                    String(restarts)
-                  );
-                },
-              },
-              { label: 'Age', getter: p => formatAge(p.metadata.creationTimestamp) },
-            ]}
-            data={pluginPods}
-          />
-        </SectionBox>
-      )}
+      <PluginPodsTable pods={pluginPods} />
     </>
   );
 }

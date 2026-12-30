@@ -1,15 +1,14 @@
 /**
- * Intel GPU metrics via Prometheus (kube-prometheus-stack).
+ * Intel GPU power from Prometheus.
  *
- * The Intel i915/Xe GPU driver exposes hwmon sensors that node-exporter
- * scrapes automatically. We query Prometheus for:
- *   - node_hwmon_energy_joule_total  (chip_name="i915") → rate = power in W
- *   - node_hwmon_power_max_watt      (same chip)        → TDP
- *   - node_hwmon_chip_names          (chip_name="i915") → identify GPU chips
- *   - node_uname_info                                   → instance → nodename
+ * The i915 and xe kernel drivers register a hwmon device for each discrete GPU, and
+ * node-exporter exports it by default:
+ *   - node_hwmon_chip_names{chip_name="i915" | "xe"}  which hwmon chips are Intel GPUs
+ *   - node_hwmon_energy_joule_total                   its rate is the power draw in watts
+ *   - node_hwmon_power_max_watt                       the power limit
+ *   - node_uname_info                                 instance → node name
  *
- * Queries go through the Kubernetes API proxy to the in-cluster Prometheus
- * service: /api/v1/namespaces/monitoring/services/{svc}:{port}/proxy/...
+ * Queries go through the API server's proxy to the Prometheus service.
  */
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
@@ -20,15 +19,17 @@ import { getPrometheusServiceCandidates } from './pluginConfig';
 // ---------------------------------------------------------------------------
 
 export interface GpuChipMetrics {
-  /** Kubernetes node name (e.g. "buttons") */
+  /** Kubernetes node name */
   nodeName: string;
-  /** PCI chip address (e.g. "0000:09:01_0_0000:0a:00_0") */
+  /** PCI path of the GPU, e.g. "0000:02:01_0_0000:03:00_0". Identical nodes have identical paths. */
   chip: string;
+  /** Kernel driver: "i915" or "xe" */
+  driver: string;
   /** node-exporter instance (IP:port) */
   instance: string;
-  /** Current power draw in watts (rate of energy counter, null if unavailable) */
+  /** Average power draw over the last five minutes in watts, or null if there is no data */
   powerWatts: number | null;
-  /** Maximum / TDP power in watts */
+  /** Power limit in watts, or null if the driver does not report one */
   powerMaxWatts: number | null;
 }
 
@@ -92,63 +93,72 @@ export function getCheckedServicesDescription(): string {
 // Metrics fetch
 // ---------------------------------------------------------------------------
 
+const INTEL_GPU_CHIPS = 'node_hwmon_chip_names{chip_name=~"i915|xe"}';
+const forIntelGpus = (query: string) =>
+  `${query} * on(chip,instance) group_left(chip_name) ${INTEL_GPU_CHIPS}`;
+
+const QUERIES = {
+  chips: INTEL_GPU_CHIPS,
+  power: forIntelGpus('rate(node_hwmon_energy_joule_total[5m])'),
+  powerMax: forIntelGpus('node_hwmon_power_max_watt'),
+  nodeNames: 'node_uname_info',
+};
+
+/** A chip is only unique together with its instance: identical nodes share PCI paths. */
+function getChipKey(metric: Record<string, string>): string {
+  return `${metric['instance']}|${metric['chip']}`;
+}
+
+/**
+ * One value per GPU. The xe driver reports several sensors: the first is the whole card,
+ * the next the GPU package, which the first already includes.
+ */
+function getValuePerChip(results: PrometheusResult[]): Map<string, number> {
+  const bySensor = [...results].sort((a, b) =>
+    (a.metric['sensor'] ?? '').localeCompare(b.metric['sensor'] ?? '', undefined, { numeric: true })
+  );
+  const values = new Map<string, number>();
+  for (const { metric, value } of bySensor) {
+    const parsed = parseFloat(value[1]);
+    const key = getChipKey(metric);
+    if (Number.isFinite(parsed) && !values.has(key)) values.set(key, parsed);
+  }
+  return values;
+}
+
+/** Returns null when no Prometheus service answers. */
 export async function fetchGpuMetrics(): Promise<GpuMetrics | null> {
   const prometheusPath = await findPrometheusPath();
   if (!prometheusPath) return null;
 
-  // Run queries in parallel
-  const [chipResults, energyRateResults, powerMaxResults, unameResults] = await Promise.all([
-    // i915 chip identification
-    queryPrometheus('node_hwmon_chip_names{chip_name="i915"}', prometheusPath),
-    // Current power (rate of cumulative energy counter)
-    queryPrometheus(
-      'rate(node_hwmon_energy_joule_total[5m]) * on(chip,instance) group_left(chip_name) node_hwmon_chip_names{chip_name="i915"}',
-      prometheusPath
-    ),
-    // TDP / max power
-    queryPrometheus(
-      'node_hwmon_power_max_watt * on(chip,instance) group_left(chip_name) node_hwmon_chip_names{chip_name="i915"}',
-      prometheusPath
-    ),
-    // instance → nodename mapping
-    queryPrometheus('node_uname_info', prometheusPath),
+  const [chips, power, powerMax, nodeNames] = await Promise.all([
+    queryPrometheus(QUERIES.chips, prometheusPath),
+    queryPrometheus(QUERIES.power, prometheusPath),
+    queryPrometheus(QUERIES.powerMax, prometheusPath),
+    queryPrometheus(QUERIES.nodeNames, prometheusPath),
   ]);
 
-  // Build instance → nodename map
-  const instanceToNode = new Map<string, string>();
-  for (const r of unameResults) {
-    const inst = r.metric['instance'];
-    const nodename = r.metric['nodename'] ?? r.metric['node'] ?? inst;
-    if (inst) instanceToNode.set(inst, nodename);
-  }
-
-  // Build chip → power map
-  const chipToPower = new Map<string, number>();
-  for (const r of energyRateResults) {
-    const chip = r.metric['chip'];
-    if (chip) chipToPower.set(chip, parseFloat(r.value[1]));
-  }
-
-  // Build chip → max power map
-  const chipToMaxPower = new Map<string, number>();
-  for (const r of powerMaxResults) {
-    const chip = r.metric['chip'];
-    if (chip) chipToMaxPower.set(chip, parseFloat(r.value[1]));
-  }
-
-  // Assemble per-chip metrics from the chip identification results
-  const chips: GpuChipMetrics[] = chipResults.map(r => {
-    const chip = r.metric['chip'] ?? '';
-    const instance = r.metric['instance'] ?? '';
-    const nodeName = instanceToNode.get(instance) ?? instance;
-    const powerWatts = chipToPower.has(chip) ? chipToPower.get(chip)! : null;
-    const powerMaxWatts = chipToMaxPower.has(chip) ? chipToMaxPower.get(chip)! : null;
-
-    return { nodeName, chip, instance, powerWatts, powerMaxWatts };
-  });
+  const nodeNameByInstance = new Map(
+    nodeNames.map(({ metric }) => [metric['instance'], metric['nodename'] ?? metric['node']])
+  );
+  const powerByChip = getValuePerChip(power);
+  const powerMaxByChip = getValuePerChip(powerMax);
 
   return {
-    chips,
+    chips: chips
+      .map(({ metric }) => {
+        const instance = metric['instance'] ?? '';
+        const key = getChipKey(metric);
+        return {
+          nodeName: nodeNameByInstance.get(instance) ?? instance,
+          chip: metric['chip'] ?? '',
+          driver: metric['chip_name'] ?? '',
+          instance,
+          powerWatts: powerByChip.get(key) ?? null,
+          powerMaxWatts: powerMaxByChip.get(key) ?? null,
+        };
+      })
+      .sort((a, b) => a.nodeName.localeCompare(b.nodeName) || a.chip.localeCompare(b.chip)),
     fetchedAt: new Date().toISOString(),
   };
 }
