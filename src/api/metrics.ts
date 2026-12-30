@@ -13,6 +13,7 @@
  */
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
+import { getPrometheusServiceCandidates } from './pluginConfig';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -54,16 +55,6 @@ interface PrometheusResponse {
   };
 }
 
-/**
- * Service discovery: find the Prometheus service.
- * Tries the kube-prometheus-stack default name; falls back to prometheus-operated.
- */
-const PROMETHEUS_SERVICES = [
-  { namespace: 'monitoring', service: 'kube-prometheus-stack-prometheus', port: '9090' },
-  { namespace: 'monitoring', service: 'prometheus-operated', port: '9090' },
-  { namespace: 'monitoring', service: 'prometheus', port: '9090' },
-];
-
 async function queryPrometheus(query: string, prometheusPath: string): Promise<PrometheusResult[]> {
   const encoded = encodeURIComponent(query);
   const path = `${prometheusPath}/api/v1/query?query=${encoded}`;
@@ -74,8 +65,9 @@ async function queryPrometheus(query: string, prometheusPath: string): Promise<P
   return raw.data?.result ?? [];
 }
 
+/** Finds a reachable Prometheus: the configured service first, then the built-in candidates. */
 async function findPrometheusPath(): Promise<string | null> {
-  for (const { namespace, service, port } of PROMETHEUS_SERVICES) {
+  for (const { namespace, service, port } of getPrometheusServiceCandidates()) {
     const basePath = `/api/v1/namespaces/${namespace}/services/${service}:${port}/proxy`;
     try {
       const raw = (await ApiProxy.request(`${basePath}/api/v1/query?query=1`, {
@@ -87,6 +79,13 @@ async function findPrometheusPath(): Promise<string | null> {
     }
   }
   return null;
+}
+
+/** The services discovery tries, for the Metrics page's error message. */
+export function getCheckedServicesDescription(): string {
+  return getPrometheusServiceCandidates()
+    .map(({ namespace, service, port }) => `${namespace}/${service}:${port}`)
+    .join(', ');
 }
 
 // ---------------------------------------------------------------------------
