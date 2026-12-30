@@ -1,11 +1,11 @@
 # Describes the latest released version. scripts/prepare-release.mjs updates the version,
 # date, changes, archive URL and checksum; the release workflow runs it.
-version: "1.2.1"
+version: "1.3.0"
 name: headlamp-intel-gpu
 displayName: Intel GPU
 description: >-
   See your cluster's Intel GPUs in Headlamp: which nodes have them, which pods use them, how much is still free, and the state of the Intel GPU device plugin. Shows power draw for discrete GPUs when Prometheus and node-exporter are installed. Read-only.
-createdAt: "2026-12-30T13:50:49Z"
+createdAt: "2026-12-30T14:31:35Z"
 license: Apache-2.0
 category: monitoring-logging
 logoPath: docs/logo.svg
@@ -73,8 +73,22 @@ links:
     url: https://intel.github.io/intel-device-plugins-for-kubernetes/
 
 changes:
-  - kind: changed
-    description: The Intel GPU column in the Nodes table comes right after Ready, so narrow windows no longer hide it first
+  - kind: fixed
+    description: Keep data and links separate for each selected cluster. Show unknown allocation when pod access is limited.
+  - kind: fixed
+    description: Retain requests when devices lose capacity and count free slots per node and driver.
+  - kind: fixed
+    description: Handle missing device plugin specs and ambiguous hardware counts without guessing.
+  - kind: fixed
+    description: Refresh table cells and links, include init container restarts, and count only active allocations in node details.
+  - kind: fixed
+    description: Preserve usable power readings after partial query failures and count each GPU once across duplicate scrapes.
+  - kind: fixed
+    description: Distinguish failed queries from access problems and keep invalid Prometheus settings out of Save.
+  - kind: added
+    description: Support Intel GPU slots on WSL and Spanish translations on compatible Headlamp hosts.
+  - kind: added
+    description: Check real Headlamp table updates, strict TypeScript, release examples and screenshot metadata.
 
 screenshots:
   - title: GPU Nodes — GPUs, allocation and pods per node
@@ -85,7 +99,7 @@ screenshots:
     url: https://raw.githubusercontent.com/farhoodlabs/headlamp-intel-gpu-plugin/main/docs/screenshots/metrics.png
 
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.2.1/intel-gpu-1.2.1.tar.gz"
-  headlamp/plugin/archive-checksum: sha256:8efd4b208bc67a024e1d2bc36ba30e01701935310dcb6078af9cac9ff3f40b12
+  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.3.0/intel-gpu-1.3.0.tar.gz"
+  headlamp/plugin/archive-checksum: sha256:976f8c3cf5b2ac4ebe277d3515670925e62b4ba27b8382da0d56399996088c7f
   headlamp/plugin/version-compat: ">=0.33.0"
   headlamp/plugin/distro-compat: "in-cluster,web,app"
