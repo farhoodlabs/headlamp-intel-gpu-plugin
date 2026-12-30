@@ -1,177 +1,140 @@
-import { ApiProxy, K8s } from '@kinvolk/headlamp-plugin/lib';
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
+import { render, renderHook } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { IntelGpuDataProvider, useIntelGpuContext } from './IntelGpuDataContext';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeContainer, makeDevicePlugin, makeNode, makePod } from '../test/fixtures';
+import { GpuDevicePluginResource } from './GpuDevicePluginResource';
+import {
+  describeListError,
+  IntelGpuDataProvider,
+  POD_REFRESH_INTERVAL_MS,
+  useIntelGpuContext,
+  useNodeGpuPods,
+} from './IntelGpuDataContext';
+
+const { useNodes, usePods, usePlugins } = vi.hoisted(() => ({
+  useNodes: vi.fn(),
+  usePods: vi.fn(),
+  usePlugins: vi.fn(),
+}));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: {
-    ResourceClasses: {
-      Node: { useList: vi.fn() },
-      Pod: { useList: vi.fn() },
-    },
+    ResourceClasses: { Node: { useList: useNodes }, Pod: { useList: usePods } },
+    cluster: { KubeObject: class {} },
   },
-  ApiProxy: { request: vi.fn() },
 }));
 
-// Minimal GPU node fixture
-const gpuNodeRaw = {
-  metadata: {
-    name: 'gpu-node-1',
-    uid: 'uid-001',
-    labels: { 'intel.feature.node.kubernetes.io/gpu': 'true' },
-  },
-  status: {
-    capacity: { 'gpu.intel.com/i915': '1' },
-    allocatable: { 'gpu.intel.com/i915': '1' },
-  },
-};
+/** Headlamp wraps API objects in classes that hold the JSON in jsonData */
+const wrap = (...items: unknown[]) => items.map(jsonData => ({ jsonData }));
+const apiError = (status: number, message = 'boom') =>
+  Object.assign(new Error(message), { status });
 
-// Minimal GPU plugin CRD fixture
-const gpuDevicePluginRaw = {
-  kind: 'GpuDevicePlugin',
-  metadata: { name: 'gpu-plugin-default', uid: 'uid-dp-001' },
-  spec: {},
-};
-
-function makeNodeWrapper(raw: unknown) {
-  return { jsonData: raw };
+function renderContext() {
+  return renderHook(() => useIntelGpuContext(), { wrapper: IntelGpuDataProvider }).result.current;
 }
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  return <IntelGpuDataProvider>{children}</IntelGpuDataProvider>;
-}
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(GpuDevicePluginResource, { useList: usePlugins });
+  useNodes.mockReturnValue([[], null]);
+  usePods.mockReturnValue([[], null]);
+  usePlugins.mockReturnValue([[], null]);
+});
 
 describe('useIntelGpuContext', () => {
-  it('throws when used outside provider', () => {
-    // Suppress React error boundary output
+  it('throws when used outside the provider', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-
     expect(() => renderHook(() => useIntelGpuContext())).toThrow(
       'useIntelGpuContext must be used within an IntelGpuDataProvider'
     );
-
     consoleError.mockRestore();
   });
 });
 
 describe('IntelGpuDataProvider', () => {
-  it('renders children', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([[], null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[], null] as any);
-    vi.mocked(ApiProxy.request).mockResolvedValue({ items: [] });
-
-    render(
-      <IntelGpuDataProvider>
-        <div data-testid="child">hello</div>
-      </IntelGpuDataProvider>
-    );
-
-    expect(screen.getByTestId('child')).toBeInTheDocument();
+  it('renders children', () => {
+    const { getByText } = render(<IntelGpuDataProvider>child</IntelGpuDataProvider>);
+    expect(getByText('child')).toBeInTheDocument();
   });
 
-  it('exposes loading=true while nodes/pods are null', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([null, null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([null, null] as any);
-    // Keep async request pending forever
-    vi.mocked(ApiProxy.request).mockReturnValue(new Promise(() => {}));
-
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
-
-    expect(result.current.loading).toBe(true);
-  });
-
-  it('exposes loaded state with GPU nodes once data arrives', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([
-      [makeNodeWrapper(gpuNodeRaw)] as any,
+  it('sorts cluster objects into GPU nodes, GPU pods and plugin pods', () => {
+    const daemonPod = makePod('intel-gpu-plugin-x', {
+      labels: { app: 'intel-gpu-plugin' },
+      containers: [{ name: 'c' }],
+    });
+    useNodes.mockReturnValue([wrap(makeNode(), { metadata: { name: 'cpu-only' } }), null]);
+    usePods.mockReturnValue([
+      wrap(makePod(), daemonPod, makePod('web', { containers: [{ name: 'c' }] })),
       null,
-    ] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[], null] as any);
-    vi.mocked(ApiProxy.request).mockResolvedValue({ items: [] });
+    ]);
+    usePlugins.mockReturnValue([wrap(makeDevicePlugin()), null]);
 
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.gpuNodes).toHaveLength(1);
-    expect(result.current.gpuNodes[0].metadata.name).toBe('gpu-node-1');
-  });
-
-  it('sets crdAvailable=true and populates devicePlugins when ApiProxy returns plugin list', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([[], null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[], null] as any);
-
-    // First call = CRD list, subsequent calls = plugin pod selectors (empty)
-    vi.mocked(ApiProxy.request)
-      .mockResolvedValueOnce({ items: [gpuDevicePluginRaw] })
-      .mockResolvedValue({ items: [] });
-
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.crdAvailable).toBe(true);
-    expect(result.current.devicePlugins).toHaveLength(1);
-    expect(result.current.devicePlugins[0].metadata.name).toBe('gpu-plugin-default');
-  });
-
-  it('sets crdAvailable=false and does not surface error when ApiProxy throws on CRD request', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([[], null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[], null] as any);
-
-    // First call (CRD endpoint) throws, plugin pod selectors resolve empty
-    vi.mocked(ApiProxy.request)
-      .mockRejectedValueOnce(new Error('CRD not found'))
-      .mockResolvedValue({ items: [] });
-
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.crdAvailable).toBe(false);
-    expect(result.current.devicePlugins).toHaveLength(0);
-    // Inner CRD error should NOT be bubbled up to the top-level error field
-    expect(result.current.error).toBeNull();
-  });
-
-  it('increments refreshKey and re-runs the effect when refresh() is called', async () => {
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([[], null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[], null] as any);
-    vi.mocked(ApiProxy.request).mockResolvedValue({ items: [] });
-
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const callCountBefore = vi.mocked(ApiProxy.request).mock.calls.length;
-
-    await act(async () => {
-      result.current.refresh();
-    });
-
-    await waitFor(() => {
-      const callCountAfter = vi.mocked(ApiProxy.request).mock.calls.length;
-      expect(callCountAfter).toBeGreaterThan(callCountBefore);
+    const context = renderContext();
+    expect(context.gpuNodes.map(n => n.metadata.name)).toEqual(['gpu-node-1']);
+    expect(context.gpuPods.map(p => p.metadata.name)).toEqual(['workload']);
+    expect(context.pluginPods.map(p => p.metadata.name)).toEqual(['intel-gpu-plugin-x']);
+    expect(context.devicePlugins.map(p => p.metadata.name)).toEqual(['discrete']);
+    expect(context).toMatchObject({
+      crdStatus: 'available',
+      pluginInstalled: true,
+      loading: false,
+      error: null,
     });
   });
 
-  it('treats a hanging CRD request as unavailable after 2s timeout', async () => {
-    vi.useFakeTimers();
-    const nodeWrapper = { jsonData: {} };
-    vi.mocked(K8s.ResourceClasses.Node.useList).mockReturnValue([[nodeWrapper], null] as any);
-    vi.mocked(K8s.ResourceClasses.Pod.useList).mockReturnValue([[nodeWrapper], null] as any);
-    vi.mocked(ApiProxy.request)
-      .mockReturnValueOnce(new Promise(() => {}))
-      .mockResolvedValueOnce({ items: [] })
-      .mockResolvedValueOnce({ items: [] })
-      .mockResolvedValueOnce({ items: [] });
+  it('polls pods instead of watching every pod in the cluster', () => {
+    renderContext();
+    expect(usePods).toHaveBeenCalledWith({ refetchInterval: POD_REFRESH_INTERVAL_MS });
+  });
 
-    const { result } = renderHook(() => useIntelGpuContext(), { wrapper: Wrapper });
+  it('is loading until nodes and pods arrive, without waiting for the CRD', () => {
+    useNodes.mockReturnValue([null, null]);
+    expect(renderContext().loading).toBe(true);
 
-    expect(result.current.loading).toBe(true);
+    useNodes.mockReturnValue([[], null]);
+    usePlugins.mockReturnValue([null, null]);
+    expect(renderContext()).toMatchObject({ loading: false, crdStatus: 'loading' });
+  });
 
-    vi.advanceTimersByTime(2000);
-    await act(async () => {});
-    expect(result.current.crdAvailable).toBe(false);
-    expect(result.current.loading).toBe(false);
+  it('stops loading and explains when nodes or pods cannot be listed', () => {
+    useNodes.mockReturnValue([null, apiError(403, 'nodes is forbidden')]);
+    usePods.mockReturnValue([null, apiError(500)]);
+    expect(renderContext()).toMatchObject({
+      loading: false,
+      error: 'You do not have permission to list nodes. Could not load pods: boom',
+    });
+  });
 
-    vi.useRealTimers();
+  it.each([
+    [404, 'missing', null],
+    [403, 'error', 'You do not have permission to list GpuDevicePlugins.'],
+    [503, 'error', 'Could not load GpuDevicePlugins: boom'],
+  ])('HTTP %i on the CRD means %s', (status, crdStatus, crdError) => {
+    usePlugins.mockReturnValue([null, apiError(status)]);
+    expect(renderContext()).toMatchObject({ crdStatus, crdError, error: null });
+  });
+});
+
+describe('useNodeGpuPods', () => {
+  it("asks only for one node's pods", () => {
+    const other = makePod('web', { containers: [{ name: 'c' }] });
+    const exporter = makePod('exporter', { containers: [makeContainer('c', 'monitoring')] });
+    usePods.mockReturnValue([wrap(makePod(), exporter, other), null]);
+
+    const { result } = renderHook(() => useNodeGpuPods('gpu-node-1', 'main'));
+    expect(usePods).toHaveBeenCalledWith({
+      cluster: 'main',
+      fieldSelector: 'spec.nodeName=gpu-node-1',
+      refetchInterval: POD_REFRESH_INTERVAL_MS,
+    });
+    expect(result.current.items.map(p => p.metadata.name)).toEqual(['workload', 'exporter']);
+    expect(K8s.ResourceClasses.Node.useList).not.toHaveBeenCalled();
+  });
+});
+
+describe('describeListError', () => {
+  it('handles errors that are not Error objects', () => {
+    expect(describeListError('pods', 'offline')).toBe('Could not load pods: offline');
   });
 });

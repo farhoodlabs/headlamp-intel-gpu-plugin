@@ -4,24 +4,42 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  makeContainer,
+  makeDevicePlugin,
+  makeNode as makeSharedGpuNode,
+  makePod,
+  REJECTED,
+  RUNNING,
+  UNSCHEDULABLE,
+} from '../test/fixtures';
+import {
   filterGpuRequestingPods,
   filterIntelGpuNodes,
   formatAge,
+  formatGpuCount,
   formatGpuResourceName,
   formatGpuType,
+  getAllocationPercent,
+  getGpuAllocation,
+  getGpuContainers,
+  getGpuResourceRows,
   getNodeGpuCount,
+  getNodeGpuSlots,
   getNodeGpuType,
   getPodGpuRequests,
-  type GpuDevicePlugin,
+  getPodProblem,
+  getPodRestarts,
+  getRawObject,
   INTEL_GPU_NODE_LABEL,
   INTEL_GPU_RESOURCE,
   INTEL_GPU_XE_RESOURCE,
   type IntelGpuNode,
   type IntelGpuPod,
   isGpuRequestingPod,
+  isGpuWorkloadPod,
   isIntelGpuNode,
-  isKubeList,
   isNodeReady,
+  parseQuantity,
   pluginStatusText,
   pluginStatusToStatus,
 } from './k8s';
@@ -99,6 +117,19 @@ describe('isIntelGpuNode', () => {
     expect(isIntelGpuNode(node)).toBe(true);
   });
 
+  it('returns true for nodes where NFD labelled a device id', () => {
+    const labels = { 'gpu.intel.com/device-id.0300-56a6.present': 'true' };
+    expect(isIntelGpuNode(makeNode({ metadata: { name: 'n', labels } }))).toBe(true);
+  });
+
+  it("returns false for another vendor's node with a GPU role label", () => {
+    const node = makeNode({
+      metadata: { name: 'nvidia', labels: { 'node-role.kubernetes.io/gpu': 'true' } },
+      status: { capacity: { 'nvidia.com/gpu': '2' } },
+    });
+    expect(isIntelGpuNode(node)).toBe(false);
+  });
+
   it('returns true for nodes with gpu.intel.com/* in capacity', () => {
     const node = makeNode({
       status: { capacity: { 'gpu.intel.com/i915': '1' } },
@@ -165,36 +196,109 @@ describe('getNodeGpuType', () => {
 // getNodeGpuCount
 // ---------------------------------------------------------------------------
 
+describe('getNodeGpuSlots', () => {
+  it('sums i915 and xe capacity and ignores monitoring', () => {
+    const capacity = {
+      [INTEL_GPU_RESOURCE]: '12',
+      [INTEL_GPU_XE_RESOURCE]: '2',
+      'gpu.intel.com/monitoring': '1',
+    };
+    expect(getNodeGpuSlots(makeNode({ status: { capacity } }))).toBe(14);
+    expect(getNodeGpuSlots(makeNode())).toBe(0);
+  });
+});
+
 describe('getNodeGpuCount', () => {
-  it('returns count from i915 resource', () => {
-    const node = makeNode({
-      status: { capacity: { [INTEL_GPU_RESOURCE]: '4' } },
-    });
-    expect(getNodeGpuCount(node)).toBe(4);
+  const unlabelled = (name = 'gpu-node-1', labels = {}) =>
+    makeSharedGpuNode(name, { metadata: { name, labels } });
+
+  it('counts physical GPUs from the NFD labels, not shared capacity', () => {
+    expect(getNodeGpuCount(makeSharedGpuNode())).toBe(1);
+    expect(formatGpuCount(makeSharedGpuNode())).toBe('1 (12 slots)');
   });
 
-  it('returns count from xe resource', () => {
-    const node = makeNode({
-      status: { capacity: { [INTEL_GPU_XE_RESOURCE]: '2' } },
-    });
-    expect(getNodeGpuCount(node)).toBe(2);
+  it('adds up different PCI classes', () => {
+    const labels = {
+      'gpu.intel.com/device-id.0300-4680.count': '1',
+      'gpu.intel.com/device-id.0380-56c0.count': '2',
+    };
+    expect(getNodeGpuCount(unlabelled('n', labels))).toBe(3);
   });
 
-  it('returns sum of i915 and xe resources', () => {
-    const node = makeNode({
-      status: {
-        capacity: {
-          [INTEL_GPU_RESOURCE]: '2',
-          [INTEL_GPU_XE_RESOURCE]: '1',
-        },
+  it('divides capacity by sharedDevNum when NFD does not run', () => {
+    expect(getNodeGpuCount(unlabelled(), [makeDevicePlugin()])).toBe(1);
+  });
+
+  it('finds the device plugin by node selector when its status names no nodes', () => {
+    const plugin = makeDevicePlugin({ status: undefined });
+    const node = unlabelled('other', { 'node-role.kubernetes.io/gpu': 'true' });
+    expect(getNodeGpuCount(node, [plugin])).toBe(1);
+    expect(getNodeGpuCount(unlabelled('other'), [plugin])).toBeNull();
+  });
+
+  it('says how many slots there are when the number of GPUs is unknown', () => {
+    expect(getNodeGpuCount(unlabelled())).toBeNull();
+    expect(formatGpuCount(unlabelled())).toBe('12 slots');
+    expect(formatGpuCount(makeNode())).toBe('—');
+  });
+
+  it('leaves slots out when GPUs are not shared', () => {
+    const node = makeSharedGpuNode('n', { status: { capacity: { [INTEL_GPU_RESOURCE]: '1' } } });
+    expect(formatGpuCount(node)).toBe('1');
+  });
+});
+
+describe('getNodeGpuType from NFD device ids', () => {
+  const nodeWith = (...ids: string[]) =>
+    makeNode({
+      metadata: {
+        name: 'n',
+        labels: Object.fromEntries(
+          ids.map(id => [`gpu.intel.com/device-id.${id}.present`, 'true'])
+        ),
       },
     });
-    expect(getNodeGpuCount(node)).toBe(3);
+
+  it.each([
+    ['Arc A310', '0300-56a6', 'discrete'],
+    ['Flex 170', '0380-56c0', 'discrete'],
+    ['Max 1100', '0380-0bda', 'discrete'],
+    ['Arc B580', '0300-e20b', 'discrete'],
+    ['Alder Lake UHD', '0300-4680', 'integrated'],
+    ['Coffee Lake UHD 630', '0300-3e92', 'integrated'],
+    ['Panther Lake Arc B390, labelled B_Series', '0300-b080', 'integrated'],
+    ['a device this version does not know', '0300-ffff', 'unknown'],
+  ])('%s is %s → %s', (_name, id, type) => {
+    expect(getNodeGpuType(nodeWith(id))).toBe(type);
   });
 
-  it('returns 0 for nodes with no GPU capacity', () => {
-    const node = makeNode({ status: { capacity: { cpu: '8' } } });
-    expect(getNodeGpuCount(node)).toBe(0);
+  it('calls a node with both kinds discrete', () => {
+    expect(getNodeGpuType(nodeWith('0300-4680', '0300-56a6'))).toBe('discrete');
+  });
+
+  it('trusts the device id over a role label, and accepts empty role labels', () => {
+    const labels = {
+      'gpu.intel.com/device-id.0300-4680.present': 'true',
+      'node-role.kubernetes.io/gpu': 'true',
+    };
+    expect(getNodeGpuType(makeNode({ metadata: { name: 'n', labels } }))).toBe('integrated');
+    expect(
+      getNodeGpuType(
+        makeNode({ metadata: { name: 'n', labels: { 'node-role.kubernetes.io/igpu': '' } } })
+      )
+    ).toBe('integrated');
+  });
+});
+
+describe('getGpuResourceRows', () => {
+  it('shows reserved capacity', () => {
+    const status = {
+      capacity: { [INTEL_GPU_RESOURCE]: '12' },
+      allocatable: { [INTEL_GPU_RESOURCE]: '10' },
+    };
+    expect(getGpuResourceRows(makeNode({ status }))).toEqual([
+      { name: 'GPU (i915) allocatable', value: '10 of 12' },
+    ]);
   });
 });
 
@@ -291,7 +395,7 @@ describe('getPodGpuRequests', () => {
   it('returns GPU resource requests from containers', () => {
     const pod = makeGpuPod(INTEL_GPU_RESOURCE, '2');
     const requests = getPodGpuRequests(pod);
-    expect(requests[INTEL_GPU_RESOURCE]).toBe('2');
+    expect(requests[INTEL_GPU_RESOURCE]).toBe(2);
   });
 
   it('returns empty object for non-GPU pods', () => {
@@ -317,24 +421,158 @@ describe('getPodGpuRequests', () => {
       },
     };
     const requests = getPodGpuRequests(pod);
-    expect(requests[INTEL_GPU_RESOURCE]).toBe('3');
+    expect(requests[INTEL_GPU_RESOURCE]).toBe(3);
   });
 });
 
-// ---------------------------------------------------------------------------
-// isKubeList
-// ---------------------------------------------------------------------------
+describe('getPodGpuRequests with init containers', () => {
+  const requestsOf = (pod: IntelGpuPod) => getPodGpuRequests(pod)[INTEL_GPU_RESOURCE];
 
-describe('isKubeList', () => {
-  it('returns true for objects with items array', () => {
-    expect(isKubeList({ items: [] })).toBe(true);
-    expect(isKubeList({ items: [1, 2, 3] })).toBe(true);
+  it('does not add an init container that finishes before the app starts', () => {
+    const pod = makePod('p', { initContainers: [makeContainer('init')] });
+    expect(requestsOf(pod)).toBe(1);
   });
 
-  it('returns false for objects without items', () => {
-    expect(isKubeList({ data: [] })).toBe(false);
-    expect(isKubeList(null)).toBe(false);
-    expect(isKubeList('string')).toBe(false);
+  it('uses the init container when it needs more than the app', () => {
+    const pod = makePod('p', { initContainers: [makeContainer('init', 'i915', '3')] });
+    expect(requestsOf(pod)).toBe(3);
+  });
+
+  it('adds sidecars, which run alongside the app and later init containers', () => {
+    const sidecar = { ...makeContainer('sidecar'), restartPolicy: 'Always' };
+    expect(requestsOf(makePod('p', { initContainers: [sidecar] }))).toBe(2);
+    expect(
+      requestsOf(makePod('p', { initContainers: [sidecar, makeContainer('init', 'i915', '4')] }))
+    ).toBe(5);
+  });
+
+  it('falls back to limits, as Kubernetes does', () => {
+    const container = { name: 'c', resources: { limits: { [INTEL_GPU_RESOURCE]: '2' } } };
+    expect(requestsOf(makePod('p', { containers: [container] }))).toBe(2);
+  });
+});
+
+describe('isGpuWorkloadPod', () => {
+  it('tells GPU workloads from pods that only read metrics', () => {
+    expect(isGpuWorkloadPod(makePod())).toBe(true);
+    const exporter = makePod('exporter', { containers: [makeContainer('c', 'monitoring')] });
+    expect(isGpuRequestingPod(exporter)).toBe(true);
+    expect(isGpuWorkloadPod(exporter)).toBe(false);
+  });
+});
+
+describe('getGpuContainers', () => {
+  it('includes init containers and marks them', () => {
+    const pod = makePod('p', { initContainers: [makeContainer('init')] });
+    expect(getGpuContainers(pod).map(c => [c.name, c.isInit])).toEqual([
+      ['init', true],
+      ['main', false],
+    ]);
+  });
+});
+
+describe('getGpuAllocation', () => {
+  const node = makeSharedGpuNode();
+
+  it('counts slots, not pods', () => {
+    const pods = [
+      makePod('two', { containers: [makeContainer('c', 'i915', '2')] }),
+      makePod('exporter', { containers: [makeContainer('c', 'monitoring')] }),
+    ];
+    expect(getGpuAllocation([node], pods)).toEqual({ used: 2, allocatable: 12 });
+  });
+
+  it('ignores finished pods, unscheduled pods and pods on other nodes', () => {
+    const pods = [
+      makePod('failed', { status: REJECTED }),
+      makePod('done', { status: { phase: 'Succeeded' } }),
+      makePod('waiting', { status: UNSCHEDULABLE, nodeName: '' }),
+      makePod('elsewhere', { nodeName: 'gpu-node-2' }),
+      makePod('starting', { status: { phase: 'Pending' } }),
+    ];
+    expect(getGpuAllocation([node], pods)).toEqual({ used: 1, allocatable: 12 });
+  });
+
+  it('turns into a percentage of what can be allocated', () => {
+    expect(getAllocationPercent({ used: 5, allocatable: 36 })).toBe(14);
+    expect(getAllocationPercent({ used: 0, allocatable: 0 })).toBe(0);
+  });
+});
+
+describe('getPodProblem', () => {
+  const problemOf = (status: IntelGpuPod['status']) => getPodProblem(makePod('p', { status }));
+
+  it('has nothing to report for healthy and finished pods', () => {
+    expect(problemOf(RUNNING)).toBeNull();
+    expect(problemOf({ phase: 'Succeeded' })).toBeNull();
+  });
+
+  it('reports why the kubelet rejected a pod', () => {
+    expect(problemOf(REJECTED)).toEqual({ reason: REJECTED.reason, message: REJECTED.message });
+  });
+
+  it('reports why a pod cannot be scheduled', () => {
+    expect(problemOf(UNSCHEDULABLE)?.message).toContain('Insufficient gpu.intel.com/i915');
+  });
+
+  it('reports the first container that is waiting or crashed', () => {
+    const waiting = { reason: 'CrashLoopBackOff', message: 'back-off 5m0s' };
+    expect(
+      problemOf({
+        phase: 'Running',
+        containerStatuses: [{ name: 'c', ready: false, restartCount: 9, state: { waiting } }],
+      })
+    ).toEqual(waiting);
+    expect(
+      problemOf({
+        phase: 'Failed',
+        containerStatuses: [
+          { name: 'c', ready: false, restartCount: 0, state: { terminated: { exitCode: 1 } } },
+        ],
+      })
+    ).toEqual({ reason: 'Error', message: 'Container c' });
+  });
+
+  it('reports a running pod that is not ready', () => {
+    const conditions = [{ type: 'Ready', status: 'False', reason: 'ContainersNotReady' }];
+    expect(problemOf({ phase: 'Running', conditions })?.reason).toBe('ContainersNotReady');
+    expect(problemOf({ phase: 'Pending' })?.reason).toBe('Pending');
+  });
+});
+
+describe('getPodRestarts', () => {
+  it('adds up all containers', () => {
+    const containerStatuses = [2, 1].map((restartCount, i) => ({
+      name: `c${i}`,
+      ready: true,
+      restartCount,
+    }));
+    expect(getPodRestarts(makePod('p', { status: { containerStatuses } }))).toBe(3);
+    expect(getPodRestarts(makePod())).toBe(0);
+  });
+});
+
+describe('getRawObject', () => {
+  it('unwraps Headlamp objects and leaves plain ones alone', () => {
+    const raw = makeSharedGpuNode();
+    expect(getRawObject({ jsonData: raw })).toBe(raw);
+    expect(getRawObject(raw)).toBe(raw);
+    expect(getRawObject(null)).toBeNull();
+  });
+});
+
+describe('parseQuantity', () => {
+  it.each([
+    ['12', 12],
+    ['500m', 0.5],
+    ['2Gi', 2 * 2 ** 30],
+    ['1.5k', 1500],
+    ['', 0],
+    ['lots', 0],
+    ['3Xi', 0],
+    [undefined, 0],
+  ])('%s → %s', (value, expected) => {
+    expect(parseQuantity(value)).toBe(expected);
   });
 });
 
@@ -345,6 +583,11 @@ describe('isKubeList', () => {
 describe('formatAge', () => {
   it('returns unknown for undefined', () => {
     expect(formatAge(undefined)).toBe('unknown');
+  });
+
+  it('handles invalid and future timestamps', () => {
+    expect(formatAge('not a date')).toBe('unknown');
+    expect(formatAge(new Date(Date.now() + 60_000).toISOString())).toBe('0s');
   });
 
   it('formats seconds', () => {
@@ -413,34 +656,14 @@ describe('formatGpuType', () => {
 // ---------------------------------------------------------------------------
 
 describe('pluginStatusToStatus', () => {
-  function makePlugin(desired: number, ready: number, unavailable = 0): GpuDevicePlugin {
-    return {
-      apiVersion: 'deviceplugin.intel.com/v1',
-      kind: 'GpuDevicePlugin',
-      metadata: { name: 'test-plugin' },
-      spec: {},
-      status: {
-        desiredNumberScheduled: desired,
-        numberReady: ready,
-        numberUnavailable: unavailable,
-      },
-    };
-  }
-
-  it('returns success when all nodes ready', () => {
-    expect(pluginStatusToStatus(makePlugin(3, 3))).toBe('success');
-  });
-
-  it('returns warning when desired is 0', () => {
-    expect(pluginStatusToStatus(makePlugin(0, 0))).toBe('warning');
-  });
-
-  it('returns warning when some nodes unavailable', () => {
-    expect(pluginStatusToStatus(makePlugin(3, 2, 1))).toBe('warning');
-  });
-
-  it('returns error when ready < desired with no unavailable', () => {
-    expect(pluginStatusToStatus(makePlugin(3, 1))).toBe('error');
+  it.each([
+    [3, 3, 'success'],
+    [3, 2, 'warning'],
+    [3, 0, 'error'],
+    [0, 0, 'warning'],
+  ])('%i desired, %i ready → %s', (desiredNumberScheduled, numberReady, expected) => {
+    const status = { desiredNumberScheduled, numberReady };
+    expect(pluginStatusToStatus(makeDevicePlugin({ status }))).toBe(expected);
   });
 });
 
@@ -450,7 +673,7 @@ describe('pluginStatusToStatus', () => {
 
 describe('pluginStatusText', () => {
   it('shows ready/desired counts', () => {
-    const plugin: GpuDevicePlugin = {
+    const plugin = {
       apiVersion: 'deviceplugin.intel.com/v1',
       kind: 'GpuDevicePlugin',
       metadata: { name: 'p' },
@@ -461,7 +684,7 @@ describe('pluginStatusText', () => {
   });
 
   it('shows no nodes scheduled when desired is 0', () => {
-    const plugin: GpuDevicePlugin = {
+    const plugin = {
       apiVersion: 'deviceplugin.intel.com/v1',
       kind: 'GpuDevicePlugin',
       metadata: { name: 'p' },
