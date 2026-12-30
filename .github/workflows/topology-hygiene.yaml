@@ -24,7 +24,8 @@ jobs:
       - name: Scan for cluster-internal service DNS
         run: |
           # Full names (*.svc.cluster.local) and the short <service>.<namespace>.svc form.
-          PATTERN='\.svc\.cluster\.local|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.svc\b'
+          # Spelled out instead of using \b, which not every regex library supports.
+          PATTERN='\.svc\.cluster\.local|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.svc($|[^A-Za-z0-9_-])'
           status=0
           git grep -nIiE "$PATTERN" -- . ':(exclude).github/workflows/topology-hygiene.yaml' || status=$?
           case "$status" in
