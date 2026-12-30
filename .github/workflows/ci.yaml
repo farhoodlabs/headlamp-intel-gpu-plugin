@@ -25,18 +25,20 @@ jobs:
         node: ['22', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run validate:artifacthub
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run tsc
-      - run: npm run test:coverage
-      - run: npm run build
-      - run: npm run package
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run validate:artifacthub
+      - run: pnpm run i18n --check
+      - run: pnpm run lint
+      - run: pnpm run format:check
+      - run: pnpm run tsc
+      - run: pnpm run test:coverage
+      - run: pnpm run build
+      - run: pnpm run package
 
   audit:
     name: Security audit
@@ -44,12 +46,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - name: Audit shipped dependencies
-        run: npm run audit
-      - name: Report development dependencies
-        run: npm audit --audit-level=high || echo "::warning::Development dependencies have advisories. They do not ship in the plugin."
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Audit all dependencies
+        run: pnpm run audit

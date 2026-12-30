@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Mock ApiProxy before importing modules that depend on it
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   ApiProxy: { request: vi.fn(), clusterRequest: vi.fn() },
-  ConfigStore: vi.fn().mockImplementation(() => ({
-    get: vi.fn(() => ({})),
-    set: vi.fn(),
-    update: vi.fn(),
-    useConfig: vi.fn(() => () => ({})),
-  })),
+  ConfigStore: class {
+    get = vi.fn(() => ({}));
+    set = vi.fn();
+    update = vi.fn();
+    useConfig = vi.fn(() => () => ({}));
+  },
 }));
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';

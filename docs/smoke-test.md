@@ -2,16 +2,17 @@
 
 ## Automated checks
 
-Run `npm ci`, `npm run validate:artifacthub`, `npm run lint`, `npm run format:check`,
-`npm run tsc`, `npm run test:coverage`, `npm run build` and `npm run package`.
-CI checks the oldest supported Node major and the current one. Run `npm run i18n`
+Run `pnpm install --frozen-lockfile`, `pnpm run audit`, `pnpm run i18n --check`,
+`pnpm run validate:artifacthub`, `pnpm run lint`, `pnpm run format:check`,
+`pnpm run tsc`, `pnpm run test:coverage`, `pnpm run build` and `pnpm run package`.
+CI checks the oldest supported Node major and the current one. Run `pnpm run i18n`
 after changing text and review the Spanish catalog. Keep API identifiers, route names
 and column IDs stable. Older hosts without the translation hook show English.
 
 The table tests mount Headlamp's SDK Table and replace data without remounting. The
 restricted-access fixture in `src/api/IntelGpuDataContext.test.tsx` simulates a denied
 pod list, a namespace subset and two clusters with identical names for different nodes.
-Run it with `npm test -- src/api/IntelGpuDataContext.test.tsx src/test/TableRefresh.test.tsx`.
+Run it with `pnpm test src/api/IntelGpuDataContext.test.tsx src/test/TableRefresh.test.tsx`.
 Host navigation and real API permissions still need the browser checks below.
 
 ## Before publishing
