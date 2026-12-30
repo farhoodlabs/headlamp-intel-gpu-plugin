@@ -122,6 +122,10 @@ The port defaults to 9090. The configured service is tried first, then the list 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are recorded in
 [docs/architecture/adr](docs/architecture/adr/README.md).
 
+## Support the project
+
+[Farhood Labs sponsorship and ways to help](https://github.com/farhoodlabs/.github/blob/main/SPONSORSHIP.md)
+
 ## License
 
 [Apache License 2.0](LICENSE)
