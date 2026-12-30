@@ -54,7 +54,8 @@
     "undici": "^7.30.5",
     "lodash": ">=4.18.0",
     "elliptic": ">=6.6.1",
-    "yargs": "^17.7.3"
+    "yargs": "^17.7.3",
+    "tinypool": "^2.2.0"
   },
   "headlamp": {
     "i18n": [
