@@ -80,6 +80,14 @@ changes:
   - kind: fixed
     description: Requests for GpuDevicePlugins and plugin pods time out after 2 seconds instead of blocking the page
 
+screenshots:
+  - title: GPU Nodes — GPUs, allocation and pods per node
+    url: https://raw.githubusercontent.com/farhoodlabs/headlamp-intel-gpu-plugin/main/docs/screenshots/nodes.png
+  - title: GPU Pods — failing pods first, with the reason
+    url: https://raw.githubusercontent.com/farhoodlabs/headlamp-intel-gpu-plugin/main/docs/screenshots/pods.png
+  - title: Metrics — power draw per GPU
+    url: https://raw.githubusercontent.com/farhoodlabs/headlamp-intel-gpu-plugin/main/docs/screenshots/metrics.png
+
 annotations:
   headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.1.0/intel-gpu-1.1.0.tar.gz"
   headlamp/plugin/archive-checksum: sha256:e212381f38c331383604b06f6552997fcba5c8b42a3bd828e3b43ed3e5028448
