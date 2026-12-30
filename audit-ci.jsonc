@@ -1,20 +1,13 @@
 {
-  // Allowlist for inherited dev-dependency CVEs from @kinvolk/headlamp-plugin
-  // CTO decision (PRI-854): these high-severity vulns are dev/build-time only,
-  // trace to @kinvolk/headlamp-plugin transitive deps (Picomatch, Vite, lodash),
-  // and do NOT ship in production plugin artifacts.
-  "allowlist": [
-    {
-      "id": "GHSA-hhpm-516h-p3p6",
-      "reason": "Picomatch ReDoS: devDependency only, does not ship in production plugin bundle"
-    },
-    {
-      "id": "GHSA-36xf-7xpp-53w5",
-      "reason": "Vite arbitrary file read: devDependency only, does not ship in production plugin bundle"
-    },
-    {
-      "id": "GHSA-jf8v-p3pp-93qh",
-      "reason": "lodash code injection via _.template: devDependency only, does not ship in production plugin bundle"
-    }
-  ]
+  // audit-ci 8+ takes all of its options from this file; it has no CLI flags.
+  "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
+  "package-manager": "npm",
+
+  // Block on advisories in what we ship. The plugin has no runtime dependencies
+  // (Headlamp provides React and its libraries), so this only fails if one is added.
+  // Dev-only advisories come from @kinvolk/headlamp-plugin's own toolchain and can
+  // only be fixed there; CI prints them without blocking, and Renovate updates them.
+  "high": true,
+  "skip-dev": true,
+  "allowlist": []
 }

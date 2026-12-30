@@ -13,12 +13,14 @@
 
 import {
   registerDetailsViewSection,
+  registerPluginSettings,
   registerResourceTableColumnsProcessor,
   registerRoute,
   registerSidebarEntry,
 } from '@kinvolk/headlamp-plugin/lib';
 import React from 'react';
 import { IntelGpuDataProvider } from './api/IntelGpuDataContext';
+import { PLUGIN_NAME } from './api/pluginConfig';
 import DevicePluginsPage from './components/DevicePluginsPage';
 import { buildNodeGpuColumns } from './components/integrations/NodeColumns';
 import MetricsPage from './components/MetricsPage';
@@ -27,6 +29,7 @@ import NodesPage from './components/NodesPage';
 import OverviewPage from './components/OverviewPage';
 import PodDetailSection from './components/PodDetailSection';
 import PodsPage from './components/PodsPage';
+import SettingsPage from './components/SettingsPage';
 
 // ---------------------------------------------------------------------------
 // Sidebar entries
@@ -180,3 +183,9 @@ registerResourceTableColumnsProcessor(({ id, columns }) => {
   }
   return columns;
 });
+
+// ---------------------------------------------------------------------------
+// Plugin settings — where to find Prometheus
+// ---------------------------------------------------------------------------
+
+registerPluginSettings(PLUGIN_NAME, SettingsPage, true);
