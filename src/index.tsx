@@ -20,7 +20,7 @@ import { IntelGpuDataProvider } from './api/IntelGpuDataContext';
 import { getRawObject, isGpuRequestingPod, isIntelGpuNode } from './api/k8s';
 import { PLUGIN_NAME } from './api/pluginConfig';
 import DevicePluginsPage from './components/DevicePluginsPage';
-import { intelGpuNodeColumn } from './components/integrations/NodeColumns';
+import { addIntelGpuColumn } from './components/integrations/NodeColumns';
 import MetricsPage from './components/MetricsPage';
 import NodeDetailSection from './components/NodeDetailSection';
 import NodesPage from './components/NodesPage';
@@ -167,7 +167,7 @@ registerDetailsViewSection(({ resource }) => {
 // ---------------------------------------------------------------------------
 
 registerResourceTableColumnsProcessor(({ id, columns }) =>
-  id === 'headlamp-nodes' ? [...columns, intelGpuNodeColumn] : columns
+  id === 'headlamp-nodes' ? addIntelGpuColumn(columns) : columns
 );
 
 // ---------------------------------------------------------------------------

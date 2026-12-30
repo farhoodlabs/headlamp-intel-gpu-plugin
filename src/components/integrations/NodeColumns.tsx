@@ -1,7 +1,8 @@
 /**
  * NodeColumns — the "Intel GPU" column in Headlamp's own Nodes table.
  *
- * One narrow column, because Headlamp hides the last columns first when space runs out.
+ * Headlamp hides columns from the right when space runs out, so the plugin adds a single
+ * narrow column and places it next to "Ready" instead of at the end.
  */
 
 import React from 'react';
@@ -34,3 +35,12 @@ export const intelGpuNodeColumn = {
     <span style={{ whiteSpace: 'nowrap' }}>{getGpuSummary(resource) || '—'}</span>
   ),
 };
+
+/** Adds the column after "Ready", or at the end if this Headlamp version has no such column */
+export function addIntelGpuColumn<Column>(
+  columns: Column[]
+): Array<Column | typeof intelGpuNodeColumn> {
+  const ready = columns.findIndex(column => (column as { id?: string } | null)?.id === 'ready');
+  const position = ready === -1 ? columns.length : ready + 1;
+  return [...columns.slice(0, position), intelGpuNodeColumn, ...columns.slice(position)];
+}
