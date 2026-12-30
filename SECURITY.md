@@ -1,22 +1,17 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| latest  | Yes       |
+Only the latest release gets fixes.
 
-## Plugin Scope
+## What the plugin can do
 
-This plugin is **read-only**. It does not perform any write operations against the Kubernetes cluster. It reads:
+The plugin only reads. It lists nodes, pods and GpuDevicePlugins, and queries Prometheus through the
+API server's service proxy. Every request goes through Headlamp with the signed-in user's own
+permissions, and the plugin stores nothing except the Prometheus location from its settings, in the
+browser.
 
-- Nodes
-- Pods (all namespaces)
-- GpuDevicePlugin CRDs (`deviceplugin.intel.com/v1`)
-- Prometheus metrics (via API proxy; namespace/service is configurable via plugin settings, defaults to `monitoring` namespace)
+## Reporting a vulnerability
 
-All data is fetched through Headlamp's built-in API proxy, which respects the user's existing RBAC permissions.
-
-## Reporting a Vulnerability
-
-Please report security vulnerabilities by opening a private issue or emailing the maintainers directly.
+Please [report it privately](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/security/advisories/new)
+rather than opening a public issue.

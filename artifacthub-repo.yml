@@ -1,6 +1,7 @@
 # Artifact Hub repository metadata
+# https://github.com/artifacthub/hub/blob/master/docs/metadata/artifacthub-repo.yml
 repositoryID: 3c97f78a-26e3-4e8a-89e7-29884602e3d7
 
 owners:
-  - name: privilegedescalation
-    email: ""
+  - name: farhoodlabs
+    email: farhoodlabs@users.noreply.github.com

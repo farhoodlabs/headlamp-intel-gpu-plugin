@@ -1,51 +1,49 @@
+# Describes the latest released version. scripts/prepare-release.mjs updates the version,
+# date, changes, archive URL and checksum; the release workflow runs it.
 version: "1.1.0"
 name: headlamp-intel-gpu
 displayName: Intel GPU
 description: >-
-  Headlamp plugin for Intel GPU device plugin visibility and monitoring.
-  Surfaces GpuDevicePlugin CRD status, GPU-capable nodes with capacity and
-  allocation, pods requesting Intel GPU resources, and injects Intel GPU
-  sections into native Node and Pod detail pages. Supports discrete (i915),
-  Xe, and integrated GPU nodes with graceful degradation when the device
-  plugin operator is not installed. Includes a Metrics page showing real-time
-  GPU power draw and TDP from node-exporter i915 hwmon metrics (discrete GPU
-  nodes only).
-createdAt: "2026-02-18T00:00:00Z"
+  See your cluster's Intel GPUs in Headlamp: which nodes have them, which pods use them,
+  how much is still free, and the state of the Intel GPU device plugin. Shows power draw
+  for discrete GPUs when Prometheus and node-exporter are installed. Read-only.
+createdAt: "2026-04-21T20:52:37Z"
 license: Apache-2.0
 category: monitoring-logging
+logoPath: docs/logo.svg
 
-homeURL: https://github.com/privilegedescalation/headlamp-intel-gpu-plugin
-appVersion: "0.35.0"
+homeURL: https://github.com/farhoodlabs/headlamp-intel-gpu-plugin
+# Version of the Intel GPU device plugin this is tested with
+appVersion: "0.37.3"
 
 install: |
-  ## Installation
+  ## Requirements
 
-  ### Prerequisites
+  - [Headlamp](https://headlamp.dev) 0.33 or later
+  - The [Intel GPU device plugin](https://intel.github.io/intel-device-plugins-for-kubernetes/)
+  - Optional: Node Feature Discovery with the Intel rules, to count GPUs and tell their type
+  - Optional: Prometheus with node-exporter, for power draw of discrete GPUs
 
-  1. [Headlamp](https://headlamp.dev) v0.20.0 or later
-  2. [Intel Device Plugins for Kubernetes](https://intel.github.io/intel-device-plugins-for-kubernetes/) operator installed in your cluster (required for GPU node discovery and CRD visibility)
+  ## Headlamp desktop app
 
-  ### Install via Headlamp Plugin Catalog
+  1. Open **Plugin Catalog** in the sidebar.
+  2. Turn off **Only official plugins** in the catalog's settings.
+  3. Search for **Intel GPU**, choose **Install**, and restart Headlamp.
 
-  1. Open Headlamp and navigate to **Settings → Plugin Catalog**
-  2. Search for **"Intel GPU"**
-  3. Click **Install** and restart Headlamp when prompted
+  ## Headlamp in a cluster
 
-  The plugin is sourced directly from [ArtifactHub](https://artifacthub.io/packages/headlamp/headlamp/headlamp-intel-gpu).
+  Add the plugin to the Helm chart's plugin manager:
 
-  ## Usage
+  ```yaml
+  pluginsManager:
+    enabled: true
+    configContent: |
+      plugins:
+        - name: intel-gpu
+          source: https://artifacthub.io/packages/headlamp/headlamp-intel-gpu/headlamp-intel-gpu
+  ```
 
-  After installation, the Intel GPU plugin adds:
-  - An **Overview** page showing cluster-level GPU counts, type distribution (discrete/integrated/Xe/unknown), and pod allocation summary
-  - A **Nodes** page with per-node GPU capacity, allocatable counts, and allocation bars
-  - A **Pods** page listing GPU-requesting pods grouped by phase (Running/Pending/Failed)
-  - A **Device Plugins** page showing GpuDevicePlugin CRD status
-  - A **Metrics** page with real-time power draw and TDP from i915 hwmon metrics (discrete GPU nodes only)
-  - Injected GPU sections on native **Node** and **Pod** detail pages
-
-  The plugin degrades gracefully when the Intel Device Plugins operator is not installed.
-
-  For more information, see the [README](https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/blob/main/README.md).
+  The [README](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin#readme) lists the permissions users need.
 
 keywords:
   - headlamp
@@ -60,46 +58,30 @@ keywords:
   - node-feature-discovery
 
 maintainers:
-  - name: privilegedescalation
-    email: chris@farhood.org
+  - name: farhoodlabs
+    email: farhoodlabs@users.noreply.github.com
 
 provider:
-  name: privilegedescalation
+  name: farhoodlabs
 
 links:
   - name: GitHub
-    url: https://github.com/privilegedescalation/headlamp-intel-gpu-plugin
+    url: https://github.com/farhoodlabs/headlamp-intel-gpu-plugin
   - name: Issues
-    url: https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/issues
+    url: https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/issues
+  - name: Changelog
+    url: https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/blob/main/CHANGELOG.md
   - name: Intel Device Plugins for Kubernetes
     url: https://intel.github.io/intel-device-plugins-for-kubernetes/
 
 changes:
-  - kind: fixed
-    description: "Remove unsafe `as any` casts in NodeDetailSection"
-  - kind: fixed
-    description: "Fix MetricsPage fetch cancellation safety (prevent setState on unmounted component)"
-  - kind: fixed
-    description: "Fix typo gpuPluinPods → gpuPluginPods in data context"
   - kind: changed
-    description: "Move extractJsonData utility to module scope to avoid recreation on every render"
-  - kind: removed
-    description: "Remove dead AppBarGpuBadge component"
+    description: The Metrics page shows its heading while data loads
   - kind: fixed
-    description: "Fix appVersion mismatch and inaccurate metrics description in Artifact Hub metadata"
-  - kind: fixed
-    description: "Resolve ESLint/Prettier indent conflict by disabling ESLint indent rule (Prettier is formatting authority)"
-
-screenshots:
-  - title: Overview — cluster GPU summary, operator status, and active workloads
-    url: https://raw.githubusercontent.com/privilegedescalation/headlamp-intel-gpu-plugin/main/docs/screenshots/01-overview.svg
-  - title: GPU Nodes — per-node GPU type, capacity, and allocation bars
-    url: https://raw.githubusercontent.com/privilegedescalation/headlamp-intel-gpu-plugin/main/docs/screenshots/02-nodes.svg
-  - title: Metrics — real-time GPU power draw and TDP utilization (discrete GPUs)
-    url: https://raw.githubusercontent.com/privilegedescalation/headlamp-intel-gpu-plugin/main/docs/screenshots/03-metrics.svg
+    description: Requests for GpuDevicePlugins and plugin pods time out after 2 seconds instead of blocking the page
 
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/releases/download/v1.1.0/intel-gpu-1.1.0.tar.gz"
+  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/releases/download/v1.1.0/intel-gpu-1.1.0.tar.gz"
   headlamp/plugin/archive-checksum: sha256:e212381f38c331383604b06f6552997fcba5c8b42a3bd828e3b43ed3e5028448
-  headlamp/plugin/version-compat: ">=0.20.0"
+  headlamp/plugin/version-compat: ">=0.33.0"
   headlamp/plugin/distro-compat: "in-cluster,web,app"

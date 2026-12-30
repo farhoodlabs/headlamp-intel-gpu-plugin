@@ -59,3 +59,4 @@ The negative consequences are mitigated by resource-kind guards and conditional 
 | Date | Change |
 |------|--------|
 | 2026-03-05 | Initial decision accepted |
+| 2026-12-30 | One Nodes table column instead of two, and the sections load their own data; see [ADR 005](005-watch-crds-poll-pods.md) |

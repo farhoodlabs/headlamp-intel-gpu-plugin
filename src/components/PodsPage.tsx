@@ -135,7 +135,12 @@ export default function PodsPage() {
               { label: 'Name', getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
               { label: 'Namespace', getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
               { label: 'Status', getter: (p: IntelGpuPod) => <PodStatusLabel pod={p} /> },
-              { label: 'Reason', getter: (p: IntelGpuPod) => getPodProblem(p)?.reason ?? '—' },
+              {
+                label: 'Reason',
+                getter: (p: IntelGpuPod) => getPodProblem(p)?.reason ?? '—',
+                // Reasons are single long words, such as UnexpectedAdmissionError.
+                gridTemplate: 'minmax(210px, 1fr)',
+              },
               {
                 label: 'Message',
                 getter: (p: IntelGpuPod) => getPodProblem(p)?.message ?? '—',

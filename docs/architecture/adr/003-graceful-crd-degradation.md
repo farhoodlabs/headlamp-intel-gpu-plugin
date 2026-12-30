@@ -51,3 +51,4 @@ The negative consequences are mitigated by clear messaging on the DevicePlugins 
 | Date | Change |
 |------|--------|
 | 2026-03-05 | Initial decision accepted |
+| 2026-12-30 | Only a 404 counts as "not installed"; other failures are shown as errors; see [ADR 005](005-watch-crds-poll-pods.md) |
