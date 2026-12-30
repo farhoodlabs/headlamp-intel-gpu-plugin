@@ -1,269 +1,159 @@
 /**
- * PodsPage — lists all pods requesting Intel GPU resources.
- *
- * Shows GPU resource requests/limits per container and pod-level status.
+ * PodsPage — every pod requesting an Intel GPU resource, with the ones in trouble first.
  */
 
 import {
   Loader,
-  NameValueTable,
   SectionBox,
   SectionHeader,
   SimpleTable,
-  StatusLabel,
+  Table,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
 import { useIntelGpuContext } from '../api/IntelGpuDataContext';
 import {
   formatAge,
   formatGpuResourceName,
-  getPodGpuRequests,
+  getContainerGpuResources,
+  getGpuContainers,
+  getPodProblem,
   getPodRestarts,
-  INTEL_GPU_RESOURCE_PREFIX,
   IntelGpuPod,
+  isGpuWorkloadPod,
 } from '../api/k8s';
+import { NodeLink, PodLink } from './common/links';
+import { Message } from './common/Message';
+import { PodStatusLabel } from './common/PodStatusLabel';
 
-// ---------------------------------------------------------------------------
-// Phase → status mapping
-// ---------------------------------------------------------------------------
-
-function phaseToStatus(phase: string | undefined): 'success' | 'warning' | 'error' {
-  switch (phase) {
-    case 'Running':
-      return 'success';
-    case 'Succeeded':
-      return 'success';
-    case 'Pending':
-      return 'warning';
-    case 'Failed':
-      return 'error';
-    default:
-      return 'warning';
-  }
-}
-
-// ---------------------------------------------------------------------------
-// GPU container list for a pod
-// ---------------------------------------------------------------------------
-
-function GpuContainerList({ pod }: { pod: IntelGpuPod }) {
-  const containers = pod.spec?.containers ?? [];
-  const gpuContainers = containers.filter(c => {
-    const resources = { ...c.resources?.requests, ...c.resources?.limits };
-    return Object.keys(resources).some(k => k.startsWith(INTEL_GPU_RESOURCE_PREFIX));
+/** One line per container, e.g. "main: GPU (i915): 1" */
+function getContainerLines(pod: IntelGpuPod): string[] {
+  return getGpuContainers(pod).map(container => {
+    const resources = Object.entries(getContainerGpuResources(container))
+      .map(([key, value]) => `${formatGpuResourceName(key)}: ${value}`)
+      .join(', ');
+    return `${container.name}${container.isInit ? ' (init)' : ''} — ${resources}`;
   });
-
-  if (gpuContainers.length === 0) return <span>—</span>;
-
-  return (
-    <>
-      {gpuContainers.map(c => {
-        const requests = c.resources?.requests ?? {};
-        const limits = c.resources?.limits ?? {};
-        const gpuKeys = new Set([
-          ...Object.keys(requests).filter(k => k.startsWith(INTEL_GPU_RESOURCE_PREFIX)),
-          ...Object.keys(limits).filter(k => k.startsWith(INTEL_GPU_RESOURCE_PREFIX)),
-        ]);
-
-        const parts: string[] = [];
-        for (const key of gpuKeys) {
-          const shortKey = formatGpuResourceName(key);
-          const req = requests[key];
-          const lim = limits[key];
-          if (req && lim && req === lim) {
-            parts.push(`${shortKey}: ${req}`);
-          } else if (req || lim) {
-            parts.push(`${shortKey}: req=${req ?? '—'} lim=${lim ?? '—'}`);
-          }
-        }
-
-        return (
-          <div key={c.name} style={{ marginBottom: '2px', fontSize: '13px' }}>
-            <strong>{c.name}</strong>: {parts.join(', ')}
-          </div>
-        );
-      })}
-    </>
-  );
 }
 
-// ---------------------------------------------------------------------------
-// Main component
-// ---------------------------------------------------------------------------
+type Row = { row: { original: IntelGpuPod } };
+
+const COLUMNS = [
+  {
+    id: 'name',
+    header: 'Name',
+    accessorFn: (pod: IntelGpuPod) => pod.metadata.name,
+    Cell: ({ row }: Row) => <PodLink pod={row.original} />,
+    gridTemplate: 2,
+  },
+  {
+    id: 'namespace',
+    header: 'Namespace',
+    accessorFn: (pod: IntelGpuPod) => pod.metadata.namespace ?? '',
+    filterVariant: 'multi-select' as const,
+  },
+  {
+    id: 'node',
+    header: 'Node',
+    accessorFn: (pod: IntelGpuPod) => pod.spec?.nodeName ?? '',
+    filterVariant: 'multi-select' as const,
+    Cell: ({ row }: Row) => <NodeLink name={row.original.spec?.nodeName} />,
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    accessorFn: (pod: IntelGpuPod) => pod.status?.phase ?? 'Unknown',
+    filterVariant: 'multi-select' as const,
+    Cell: ({ row }: Row) => <PodStatusLabel pod={row.original} />,
+  },
+  {
+    id: 'use',
+    header: 'Use',
+    accessorFn: (pod: IntelGpuPod) => (isGpuWorkloadPod(pod) ? 'Workload' : 'Monitoring'),
+    filterVariant: 'multi-select' as const,
+  },
+  {
+    id: 'resources',
+    header: 'GPU Resources',
+    accessorFn: (pod: IntelGpuPod) => getContainerLines(pod).join('; '),
+    Cell: ({ row }: Row) => (
+      // Table cells lay out their children in a row, so stack the lines in one element.
+      <div>
+        {getContainerLines(row.original).map(line => (
+          <div key={line}>{line}</div>
+        ))}
+      </div>
+    ),
+    gridTemplate: 2,
+  },
+  {
+    id: 'restarts',
+    header: 'Restarts',
+    accessorFn: getPodRestarts,
+    gridTemplate: 'min-content',
+  },
+  {
+    id: 'age',
+    header: 'Age',
+    accessorFn: (pod: IntelGpuPod) => Date.parse(pod.metadata.creationTimestamp ?? ''),
+    Cell: ({ row }: Row) => <>{formatAge(row.original.metadata.creationTimestamp)}</>,
+    gridTemplate: 'min-content',
+  },
+];
 
 export default function PodsPage() {
-  const { gpuPods, loading, error, refresh } = useIntelGpuContext();
+  const { gpuPods, loading, error } = useIntelGpuContext();
 
-  if (loading) {
-    return <Loader title="Loading GPU pod data..." />;
-  }
+  if (loading) return <Loader title="Loading GPU pod data..." />;
 
-  // Group by phase
-  const running = gpuPods.filter(p => p.status?.phase === 'Running');
-  const pending = gpuPods.filter(p => p.status?.phase === 'Pending');
-  const failed = gpuPods.filter(p => p.status?.phase === 'Failed');
+  const troubled = gpuPods.filter(getPodProblem);
 
   return (
     <>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-        }}
-      >
-        <SectionHeader title="Intel GPU — Pods" />
-        <button
-          onClick={refresh}
-          aria-label="Refresh pod data"
-          style={{
-            padding: '6px 16px',
-            backgroundColor: 'transparent',
-            color: 'var(--mui-palette-primary-main, #0071c5)',
-            border: '1px solid var(--mui-palette-primary-main, #0071c5)',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '13px',
-            fontWeight: 500,
-          }}
-        >
-          Refresh
-        </button>
-      </div>
+      <SectionHeader title="Intel GPU — Pods" />
 
-      {error && (
-        <SectionBox title="Error">
-          <NameValueTable
-            rows={[{ name: 'Status', value: <StatusLabel status="error">{error}</StatusLabel> }]}
-          />
-        </SectionBox>
+      {error && <Message title="Error" status="error" message={error} />}
+
+      {!error && gpuPods.length === 0 && (
+        <Message
+          title="No GPU Pods Found"
+          status="warning"
+          message="No pods requesting Intel GPU resources were found"
+          details={[
+            {
+              name: 'Note',
+              value:
+                'Pods appear here when they request resources like gpu.intel.com/i915 or gpu.intel.com/xe.',
+            },
+          ]}
+        />
       )}
 
-      {gpuPods.length === 0 && (
-        <SectionBox title="No GPU Pods Found">
-          <NameValueTable
-            rows={[
+      {troubled.length > 0 && (
+        <SectionBox title="Needs Attention">
+          <SimpleTable
+            columns={[
+              { label: 'Name', getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
+              { label: 'Namespace', getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
+              { label: 'Status', getter: (p: IntelGpuPod) => <PodStatusLabel pod={p} /> },
+              { label: 'Reason', getter: (p: IntelGpuPod) => getPodProblem(p)?.reason ?? '—' },
               {
-                name: 'Status',
-                value: (
-                  <StatusLabel status="warning">
-                    No pods requesting Intel GPU resources were found
-                  </StatusLabel>
-                ),
+                label: 'Message',
+                getter: (p: IntelGpuPod) => getPodProblem(p)?.message ?? '—',
+                gridTemplate: 3,
               },
               {
-                name: 'Note',
-                value:
-                  'Pods appear here when they request resources like gpu.intel.com/i915 or gpu.intel.com/xe.',
+                label: 'Age',
+                getter: (p: IntelGpuPod) => formatAge(p.metadata.creationTimestamp),
               },
             ]}
+            data={troubled}
           />
         </SectionBox>
       )}
 
-      {/* Summary */}
-      {gpuPods.length > 0 && (
-        <SectionBox title="Summary">
-          <NameValueTable
-            rows={[
-              { name: 'Total GPU Pods', value: String(gpuPods.length) },
-              ...(running.length > 0
-                ? [
-                    {
-                      name: 'Running',
-                      value: <StatusLabel status="success">{running.length}</StatusLabel>,
-                    },
-                  ]
-                : []),
-              ...(pending.length > 0
-                ? [
-                    {
-                      name: 'Pending',
-                      value: <StatusLabel status="warning">{pending.length}</StatusLabel>,
-                    },
-                  ]
-                : []),
-              ...(failed.length > 0
-                ? [
-                    {
-                      name: 'Failed',
-                      value: <StatusLabel status="error">{failed.length}</StatusLabel>,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </SectionBox>
-      )}
-
-      {/* All pods table */}
       {gpuPods.length > 0 && (
         <SectionBox title="All GPU Pods">
-          <SimpleTable
-            columns={[
-              { label: 'Name', getter: p => p.metadata.name },
-              { label: 'Namespace', getter: p => p.metadata.namespace ?? '—' },
-              { label: 'Node', getter: p => p.spec?.nodeName ?? '—' },
-              {
-                label: 'Phase',
-                getter: p => (
-                  <StatusLabel status={phaseToStatus(p.status?.phase)}>
-                    {p.status?.phase ?? 'Unknown'}
-                  </StatusLabel>
-                ),
-              },
-              {
-                label: 'GPU Resources',
-                getter: p => <GpuContainerList pod={p} />,
-              },
-              {
-                label: 'Restarts',
-                getter: p => {
-                  const restarts = getPodRestarts(p);
-                  return restarts > 0 ? (
-                    <StatusLabel status="warning">{restarts}</StatusLabel>
-                  ) : (
-                    String(restarts)
-                  );
-                },
-              },
-              { label: 'Age', getter: p => formatAge(p.metadata.creationTimestamp) },
-            ]}
-            data={gpuPods}
-          />
-        </SectionBox>
-      )}
-
-      {/* Pending pods attention box */}
-      {pending.length > 0 && (
-        <SectionBox title="Attention: Pending GPU Pods">
-          <SimpleTable
-            columns={[
-              { label: 'Name', getter: p => p.metadata.name },
-              { label: 'Namespace', getter: p => p.metadata.namespace ?? '—' },
-              {
-                label: 'GPU Resources',
-                getter: p => {
-                  const reqs = getPodGpuRequests(p);
-                  return (
-                    Object.entries(reqs)
-                      .map(([k, v]) => `${formatGpuResourceName(k)}: ${v}`)
-                      .join(', ') || '—'
-                  );
-                },
-              },
-              {
-                label: 'Waiting Reason',
-                getter: p => {
-                  const reason = p.status?.containerStatuses?.[0]?.state?.waiting?.reason;
-                  return reason ?? '—';
-                },
-              },
-              { label: 'Age', getter: p => formatAge(p.metadata.creationTimestamp) },
-            ]}
-            data={pending}
-          />
+          <Table columns={COLUMNS} data={gpuPods} />
         </SectionBox>
       )}
     </>

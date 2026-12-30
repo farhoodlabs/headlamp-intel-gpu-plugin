@@ -2,172 +2,83 @@ import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { IntelGpuContextValue, useIntelGpuContext } from '../api/IntelGpuDataContext';
-import { GpuDevicePlugin, IntelGpuPod } from '../api/k8s';
+import { makeContext, makeDevicePlugin, makePod } from '../test/fixtures';
 import DevicePluginsPage from './DevicePluginsPage';
 
-vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  Loader: ({ title }: { title: string }) => <div data-testid="loader">{title}</div>,
-  SectionBox: ({ title, children }: { title: string; children?: React.ReactNode }) => (
-    <section>
-      <h2>{title}</h2>
-      {children}
-    </section>
-  ),
-  SectionHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
-  NameValueTable: ({
-    rows,
-  }: {
-    rows: Array<{ name: React.ReactNode; value: React.ReactNode }>;
-  }) => (
-    <dl>
-      {rows.map((r, i) => (
-        <div key={i}>
-          <dt>{r.name}</dt>
-          <dd>{r.value}</dd>
-        </div>
-      ))}
-    </dl>
-  ),
-  SimpleTable: ({
-    columns,
-    data,
-  }: {
-    columns: Array<{ label: string; getter: (item: unknown) => React.ReactNode }>;
-    data: unknown[];
-  }) => (
-    <table>
-      <thead>
-        <tr>
-          {columns.map(c => (
-            <th key={c.label}>{c.label}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {data.map((item, i) => (
-          <tr key={i}>
-            {columns.map(c => (
-              <td key={c.label}>{c.getter(item)}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  ),
-  StatusLabel: ({ status, children }: { status: string; children?: React.ReactNode }) => (
-    <span data-status={status}>{children}</span>
-  ),
-  PercentageBar: () => <div data-testid="percentage-bar" />,
-}));
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('../test/commonComponents'));
+vi.mock('../api/IntelGpuDataContext', () => ({ useIntelGpuContext: vi.fn() }));
 
-vi.mock('../api/IntelGpuDataContext', () => ({
-  useIntelGpuContext: vi.fn(),
-}));
-
-function makeContext(overrides: Partial<IntelGpuContextValue> = {}): IntelGpuContextValue {
-  return {
-    devicePlugins: [],
-    pluginInstalled: false,
-    gpuNodes: [],
-    gpuPods: [],
-    pluginPods: [],
-    crdAvailable: false,
-    loading: false,
-    error: null,
-    refresh: vi.fn(),
-    ...overrides,
-  };
+function renderPage(context: Partial<IntelGpuContextValue> = {}) {
+  vi.mocked(useIntelGpuContext).mockReturnValue(makeContext(context));
+  render(<DevicePluginsPage />);
 }
 
-const samplePlugin: GpuDevicePlugin = {
-  kind: 'GpuDevicePlugin',
-  metadata: {
-    name: 'intel-gpu-plugin',
-    uid: 'uid-dp-1',
-    creationTimestamp: '2025-01-01T00:00:00Z',
-  },
-  spec: {
-    image: 'intel/intel-gpu-plugin:latest',
-    sharedDevNum: 4,
-    enableMonitoring: true,
-    preferredAllocationPolicy: 'balanced',
-  },
-  status: {
-    desiredNumberScheduled: 3,
-    numberReady: 3,
-  },
-};
-
-const pluginPod: IntelGpuPod = {
-  metadata: {
-    name: 'intel-gpu-plugin-abc12',
-    namespace: 'kube-system',
-    uid: 'uid-pp-1',
-  },
-  spec: { nodeName: 'worker-1' },
-  status: {
-    phase: 'Running',
-    conditions: [{ type: 'Ready', status: 'True' }],
-  },
-};
+const row = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
 
 describe('DevicePluginsPage', () => {
-  it('shows loader when loading=true', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: true }));
-    render(<DevicePluginsPage />);
-    expect(screen.getByTestId('loader')).toHaveTextContent('Loading device plugin data...');
+  it('shows a loader while loading', () => {
+    renderPage({ loading: true });
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
-  it('shows "CRD Not Available" section when crdAvailable=false', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({ loading: false, crdAvailable: false })
-    );
-    render(<DevicePluginsPage />);
-    expect(screen.getByText('CRD Not Available')).toBeInTheDocument();
-    expect(screen.getByText(/GpuDevicePlugin CRD.*is not installed/)).toBeInTheDocument();
+  it('says the CRD is not installed only when it is not', () => {
+    renderPage({ crdStatus: 'missing' });
+    expect(screen.getByText(/is not installed/)).toBeInTheDocument();
   });
 
-  it('shows "No Device Plugins" section when crdAvailable=true but devicePlugins empty', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({ loading: false, crdAvailable: true, devicePlugins: [] })
-    );
-    render(<DevicePluginsPage />);
-    expect(screen.getByText('No Device Plugins')).toBeInTheDocument();
+  it('shows why the resources could not be listed', () => {
+    const crdError = 'You do not have permission to list GpuDevicePlugins.';
+    renderPage({ crdStatus: 'error', crdError, error: 'Could not load pods: boom' });
+    expect(screen.getByText(crdError)).toBeInTheDocument();
+    expect(screen.getByText('Could not load pods: boom')).toBeInTheDocument();
+    expect(screen.queryByText(/is not installed/)).not.toBeInTheDocument();
+  });
+
+  it('shows a loader for the CRD on its own', () => {
+    renderPage({ crdStatus: 'loading', pluginPods: [makePod('daemon')] });
+    expect(screen.getByRole('progressbar')).toHaveTextContent('Loading GpuDevicePlugins...');
+    expect(screen.getByText('daemon')).toBeInTheDocument();
+  });
+
+  it('says when no resources exist', () => {
+    renderPage();
     expect(screen.getByText(/No GpuDevicePlugin resources found/)).toBeInTheDocument();
   });
 
-  it('shows plugin detail section when crdAvailable=true and devicePlugins present', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({
-        loading: false,
-        crdAvailable: true,
-        devicePlugins: [samplePlugin],
-      })
+  it('shows the fields the CRD has', () => {
+    const plugin = makeDevicePlugin();
+    plugin.spec.tolerations = [
+      { key: 'gpu', operator: 'Exists', effect: 'NoSchedule' },
+      { key: 'tier', value: 'media' },
+      { operator: 'Exists' },
+    ];
+    plugin.spec.monitoringMode = 'split';
+    renderPage({ devicePlugins: [plugin] });
+
+    expect(row('Containers per GPU')).toBe('12');
+    expect(row('Monitoring')).toBe('Enabled (split)');
+    expect(row('By-path Mode')).toBe('single');
+    expect(row('Log Level')).toBe('4');
+    expect(row('Tolerations')).toBe('gpu:NoSchedule, tier=media, any taint');
+    expect(row('Node Selector')).toBe('node-role.kubernetes.io/gpu=true');
+    expect(screen.getByRole('link', { name: 'gpu-node-1' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'intel/intel-gpu-plugin-discrete' })).toHaveAttribute(
+      'href',
+      '/DaemonSet/intel/intel-gpu-plugin-discrete'
     );
-    render(<DevicePluginsPage />);
-    expect(screen.getByText('GpuDevicePlugin: intel-gpu-plugin')).toBeInTheDocument();
-    expect(screen.getByText('intel/intel-gpu-plugin:latest')).toBeInTheDocument();
   });
 
-  it('shows "Plugin Daemon Pods" table when pluginPods present', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({
-        loading: false,
-        crdAvailable: true,
-        devicePlugins: [samplePlugin],
-        pluginPods: [pluginPod],
-      })
-    );
-    render(<DevicePluginsPage />);
-    expect(screen.getByText('Plugin Daemon Pods')).toBeInTheDocument();
-    expect(screen.getByText('intel-gpu-plugin-abc12')).toBeInTheDocument();
+  it('leaves out fields this operator version does not have', () => {
+    renderPage({ devicePlugins: [makeDevicePlugin({ spec: {}, status: undefined })] });
+    for (const name of ['Resource Manager', 'DaemonSet', 'Nodes', 'Tolerations', 'Log Level']) {
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+    expect(row('Monitoring')).toBe('Disabled');
+    expect(row('Containers per GPU')).toBe('1');
   });
 
-  it('shows error section when error is set', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({ loading: false, crdAvailable: true, error: 'fetch error' })
-    );
-    render(<DevicePluginsPage />);
-    expect(screen.getByText('fetch error')).toBeInTheDocument();
+  it('shows the resource manager for operators that still have it', () => {
+    renderPage({ devicePlugins: [makeDevicePlugin({ spec: { resourceManager: true } })] });
+    expect(row('Resource Manager')).toBe('Enabled');
   });
 });

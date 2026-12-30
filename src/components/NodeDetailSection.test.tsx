@@ -1,143 +1,51 @@
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { IntelGpuContextValue, useIntelGpuContext } from '../api/IntelGpuDataContext';
-import { IntelGpuPod } from '../api/k8s';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useNodeGpuPods } from '../api/IntelGpuDataContext';
+import { makeNode, makePod } from '../test/fixtures';
 import NodeDetailSection from './NodeDetailSection';
 
-vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ title, children }: { title: string; children?: React.ReactNode }) => (
-    <section>
-      <h2>{title}</h2>
-      {children}
-    </section>
-  ),
-  NameValueTable: ({
-    rows,
-  }: {
-    rows: Array<{ name: React.ReactNode; value: React.ReactNode }>;
-  }) => (
-    <dl>
-      {rows.map((r, i) => (
-        <div key={i}>
-          <dt>{r.name}</dt>
-          <dd>{r.value}</dd>
-        </div>
-      ))}
-    </dl>
-  ),
-  StatusLabel: ({ status, children }: { status: string; children?: React.ReactNode }) => (
-    <span data-status={status}>{children}</span>
-  ),
-}));
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('../test/commonComponents'));
+vi.mock('../api/IntelGpuDataContext', () => ({ useNodeGpuPods: vi.fn() }));
 
-vi.mock('../api/IntelGpuDataContext', () => ({
-  useIntelGpuContext: vi.fn(),
-}));
+const row = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
 
-function makeContext(overrides: Partial<IntelGpuContextValue> = {}): IntelGpuContextValue {
-  return {
-    devicePlugins: [],
-    pluginInstalled: false,
-    gpuNodes: [],
-    gpuPods: [],
-    pluginPods: [],
-    crdAvailable: false,
-    loading: false,
-    error: null,
-    refresh: vi.fn(),
-    ...overrides,
-  };
-}
-
-// A raw GPU node (matches IntelGpuNode shape) with capacity/allocatable
-const gpuNodeRaw = {
-  kind: 'Node',
-  metadata: {
-    name: 'gpu-node-1',
-    labels: { 'intel.feature.node.kubernetes.io/gpu': 'true' },
-  },
-  status: {
-    capacity: { 'gpu.intel.com/i915': '2', cpu: '8' },
-    allocatable: { 'gpu.intel.com/i915': '2', cpu: '8' },
-    nodeInfo: {
-      kernelVersion: '5.15.0-generic',
-      osImage: 'Ubuntu 22.04.3 LTS',
-    },
-  },
-};
-
-// A non-GPU node — no labels, no gpu.intel.com capacity
-const nonGpuNodeRaw = {
-  kind: 'Node',
-  metadata: {
-    name: 'plain-node-1',
-    labels: {},
-  },
-  status: {
-    capacity: { cpu: '4', memory: '8Gi' },
-    allocatable: { cpu: '4', memory: '8Gi' },
-  },
-};
+beforeEach(() => {
+  vi.mocked(useNodeGpuPods).mockReturnValue({ items: [], loading: false, error: null });
+});
 
 describe('NodeDetailSection', () => {
-  it('renders nothing for a non-GPU node (no Intel GPU labels or capacity)', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext());
-    const { container } = render(<NodeDetailSection resource={nonGpuNodeRaw} />);
-    expect(container).toBeEmptyDOMElement();
+  it('shows the same numbers as the GPU Nodes page', () => {
+    vi.mocked(useNodeGpuPods).mockReturnValue({
+      items: [makePod('a'), makePod('b')],
+      loading: false,
+      error: null,
+    });
+    render(<NodeDetailSection node={makeNode()} cluster="main" />);
+    expect(useNodeGpuPods).toHaveBeenCalledWith('gpu-node-1', 'main');
+    expect(row('GPU Type')).toBe('Discrete');
+    expect(row('GPUs')).toBe('1 (12 slots)');
+    expect(row('Allocated')).toBe('2/12 (17%)');
+    expect(row('GPU Pods')).toBe('a, b');
   });
 
-  it('renders nothing for a non-GPU node passed via jsonData wrapper', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext());
-    const { container } = render(<NodeDetailSection resource={{ jsonData: nonGpuNodeRaw }} />);
-    expect(container).toBeEmptyDOMElement();
+  it('shows the node while its pods load', () => {
+    vi.mocked(useNodeGpuPods).mockReturnValue({ items: [], loading: true, error: null });
+    render(<NodeDetailSection node={makeNode()} />);
+    expect(row('GPU Type')).toBe('Discrete');
+    expect(row('Allocated')).toBe('Loading…');
   });
 
-  it('renders "Intel GPU" section for a GPU node provided via jsonData', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false, gpuPods: [] }));
-    render(<NodeDetailSection resource={{ jsonData: gpuNodeRaw }} />);
-    expect(screen.getByText('Intel GPU')).toBeInTheDocument();
+  it('does not show 0 allocated when the pods could not be listed', () => {
+    const error = 'You do not have permission to list pods.';
+    vi.mocked(useNodeGpuPods).mockReturnValue({ items: [], loading: false, error });
+    render(<NodeDetailSection node={makeNode()} />);
+    expect(row('Allocated')).toBe(error);
   });
 
-  it('renders "Intel GPU" section for a GPU node provided directly', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false, gpuPods: [] }));
-    render(<NodeDetailSection resource={gpuNodeRaw} />);
-    expect(screen.getByText('Intel GPU')).toBeInTheDocument();
-  });
-
-  it('renders capacity and allocatable rows', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false, gpuPods: [] }));
-    render(<NodeDetailSection resource={gpuNodeRaw} />);
-    // GPU (i915) capacity and allocatable rows
-    expect(screen.getByText('GPU (i915) (capacity)')).toBeInTheDocument();
-    expect(screen.getByText('GPU (i915) (allocatable)')).toBeInTheDocument();
-  });
-
-  it('shows "None" for GPU Workload Pods when no pods are on the node and not loading', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false, gpuPods: [] }));
-    render(<NodeDetailSection resource={gpuNodeRaw} />);
-    expect(screen.getByText('None')).toBeInTheDocument();
-  });
-
-  it('shows "Loading…" for GPU Workload Pods when context is loading', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: true, gpuPods: [] }));
-    render(<NodeDetailSection resource={gpuNodeRaw} />);
-    expect(screen.getByText('Loading…')).toBeInTheDocument();
-  });
-
-  it('lists pod names when GPU pods are scheduled on the node', () => {
-    const gpuPod: IntelGpuPod = {
-      metadata: { name: 'my-gpu-pod', namespace: 'default', uid: 'uid-pod-1' },
-      spec: {
-        nodeName: 'gpu-node-1',
-        containers: [{ name: 'main', resources: { requests: { 'gpu.intel.com/i915': '1' } } }],
-      },
-      status: { phase: 'Running' },
-    };
-    vi.mocked(useIntelGpuContext).mockReturnValue(
-      makeContext({ loading: false, gpuPods: [gpuPod] })
-    );
-    render(<NodeDetailSection resource={gpuNodeRaw} />);
-    expect(screen.getByText('my-gpu-pod')).toBeInTheDocument();
+  it('points out a node with a GPU that the device plugin does not offer', () => {
+    render(<NodeDetailSection node={makeNode('n', { status: {} })} />);
+    expect(row('Device plugin')).toMatch(/Not offering GPUs/);
+    expect(row('GPU Pods')).toBe('None');
   });
 });

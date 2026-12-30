@@ -1,218 +1,112 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { IntelGpuContextValue, useIntelGpuContext } from '../api/IntelGpuDataContext';
-import { fetchGpuMetrics, GpuChipMetrics, GpuMetrics } from '../api/metrics';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useIntelGpuNodes } from '../api/IntelGpuDataContext';
+import { fetchGpuMetrics, GpuChipMetrics } from '../api/metrics';
+import { makeNode } from '../test/fixtures';
 import MetricsPage from './MetricsPage';
 
-vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  Loader: ({ title }: { title: string }) => <div data-testid="loader">{title}</div>,
-  SectionBox: ({ title, children }: { title: string; children?: React.ReactNode }) => (
-    <section>
-      <h2>{title}</h2>
-      {children}
-    </section>
-  ),
-  SectionHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
-  NameValueTable: ({
-    rows,
-  }: {
-    rows: Array<{ name: React.ReactNode; value: React.ReactNode }>;
-  }) => (
-    <dl>
-      {rows.map((r, i) => (
-        <div key={i}>
-          <dt>{r.name}</dt>
-          <dd>{r.value}</dd>
-        </div>
-      ))}
-    </dl>
-  ),
-  SimpleTable: ({
-    columns,
-    data,
-  }: {
-    columns: Array<{ label: string; getter: (item: unknown) => React.ReactNode }>;
-    data: unknown[];
-  }) => (
-    <table>
-      <thead>
-        <tr>
-          {columns.map(c => (
-            <th key={c.label}>{c.label}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {data.map((item, i) => (
-          <tr key={i}>
-            {columns.map(c => (
-              <td key={c.label}>{c.getter(item)}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  ),
-  StatusLabel: ({ status, children }: { status: string; children?: React.ReactNode }) => (
-    <span data-status={status}>{children}</span>
-  ),
-  PercentageBar: () => <div data-testid="percentage-bar" />,
+vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
+  ApiProxy: { request: vi.fn() },
+  ConfigStore: class {
+    get = () => ({});
+  },
 }));
-
-vi.mock('../api/IntelGpuDataContext', () => ({
-  useIntelGpuContext: vi.fn(),
-}));
-
-vi.mock('../api/metrics', () => ({
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('../test/commonComponents'));
+vi.mock('../api/IntelGpuDataContext', () => ({ useIntelGpuNodes: vi.fn() }));
+vi.mock('../api/metrics', async importOriginal => ({
+  ...(await importOriginal<typeof import('../api/metrics')>()),
   fetchGpuMetrics: vi.fn(),
-  formatWatts: (w: number) => `${w.toFixed(1)} W`,
-  formatPercent: (used: number, max: number) =>
-    max <= 0 ? '—' : `${Math.round((used / max) * 100)}%`,
-  getCheckedServicesDescription: vi.fn(
-    () =>
-      'kube-prometheus-stack-prometheus:9090 (monitoring namespace), prometheus-operated:9090 (monitoring namespace), prometheus:9090 (monitoring namespace)'
-  ),
 }));
 
-function makeContext(overrides: Partial<IntelGpuContextValue> = {}): IntelGpuContextValue {
-  return {
-    devicePlugins: [],
-    pluginInstalled: false,
-    gpuNodes: [],
-    gpuPods: [],
-    pluginPods: [],
-    crdAvailable: false,
-    loading: false,
-    error: null,
-    refresh: vi.fn(),
-    ...overrides,
-  };
-}
-
-function makeMetrics(chips: GpuChipMetrics[]): GpuMetrics {
-  return {
-    chips,
-    fetchedAt: new Date('2025-03-21T10:00:00Z').toISOString(),
-  };
-}
-
-const sampleChip: GpuChipMetrics = {
+const makeChip = (overrides: Partial<GpuChipMetrics> = {}): GpuChipMetrics => ({
   nodeName: 'gpu-node-1',
-  chip: '0000:09:01_0',
-  instance: '192.168.1.10:9100',
+  chip: 'pci0',
+  driver: 'i915',
+  instance: 'a:9100',
   powerWatts: 45.3,
-  powerMaxWatts: 120.0,
-};
+  powerMaxWatts: 120,
+  ...overrides,
+});
+
+const row = (name: string, index = 0) =>
+  screen.getAllByText(name)[index].nextElementSibling?.textContent;
+
+/** Renders the page and waits for the first fetch to finish */
+async function renderPage(chips: GpuChipMetrics[] | null) {
+  vi.mocked(fetchGpuMetrics).mockResolvedValue(
+    chips && { chips, fetchedAt: '2026-01-01T10:00:00Z' }
+  );
+  render(<MetricsPage />);
+  await screen.findByRole('button', { name: 'Refresh metrics' });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(useIntelGpuNodes).mockReturnValue({ items: [], loading: false, error: null });
+});
 
 describe('MetricsPage', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  it('shows the heading and a loader while querying', async () => {
+    vi.mocked(fetchGpuMetrics).mockReturnValue(new Promise(() => {}));
+    render(<MetricsPage />);
+    expect(screen.getByRole('heading', { name: 'Intel GPU — Metrics' })).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refreshing metrics' })).toBeDisabled();
   });
 
-  it('shows loader when ctxLoading=true but heading is visible immediately', () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: true }));
-    // fetchGpuMetrics should never be called in loading state
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(null);
-    render(<MetricsPage />);
-    // Heading renders immediately, loader appears below it while waiting for context
-    expect(screen.getByText('Intel GPU — Metrics')).toBeInTheDocument();
-    expect(screen.getByTestId('loader')).toHaveTextContent('Loading Intel GPU data...');
+  it('shows each GPU and the total', async () => {
+    await renderPage([
+      makeChip(),
+      makeChip({ nodeName: 'gpu-node-2', instance: 'b:9100', driver: 'xe', powerWatts: 14.7 }),
+    ]);
+    expect(row('Total Power')).toBe('60.0 W of 240.0 W (25%)');
+    expect(row('GPUs Reporting')).toBe('2');
+    // The first "Power" is the availability note's, which comes last on the page.
+    expect(screen.getByRole('heading', { name: 'gpu-node-1 — pci0' })).toBeInTheDocument();
+    expect(row('Power', 0)).toBe('45.3 W of 120.0 W (38%)');
+    expect(row('Power', 1)).toBe('14.7 W of 120.0 W (12%)');
+    expect(row('Driver', 1)).toBe('xe');
+    expect(useIntelGpuNodes).not.toHaveBeenCalled();
   });
 
-  it('shows "Prometheus Unreachable" section when fetchGpuMetrics returns null', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(null);
+  it('leaves GPUs without data out of the total and says so', async () => {
+    await renderPage([makeChip(), makeChip({ instance: 'b:9100', powerWatts: null })]);
+    expect(row('GPUs Reporting')).toBe('1 of 2');
+    expect(row('Total Power')).toBe('45.3 W of 120.0 W (38%)');
+    expect(screen.getByText(/needs ≥5m of scrape history/)).toBeInTheDocument();
+  });
 
-    render(<MetricsPage />);
+  it('shows power alone when a GPU has no limit', async () => {
+    await renderPage([makeChip({ powerMaxWatts: null })]);
+    expect(row('Total Power')).toBe('45.3 W');
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText('Prometheus Unreachable')).toBeInTheDocument();
+  it('names the GPU nodes when Prometheus has no data for them', async () => {
+    vi.mocked(useIntelGpuNodes).mockReturnValue({
+      items: [makeNode()],
+      loading: false,
+      error: null,
     });
+    await renderPage([]);
+    expect(screen.getByText('No Intel GPU Metrics in Prometheus')).toBeInTheDocument();
+    expect(row('GPU Nodes')).toBe('gpu-node-1');
   });
 
-  it('shows "No i915 Metrics in Prometheus" when fetchGpuMetrics returns empty chips', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([]));
-
-    render(<MetricsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('No i915 Metrics in Prometheus')).toBeInTheDocument();
-    });
+  it('says which services it tried when none answers', async () => {
+    await renderPage(null);
+    expect(screen.getByText('Prometheus Unreachable')).toBeInTheDocument();
+    expect(row('Tried')).toContain('monitoring/prometheus:9090');
   });
 
-  it('shows chip cards with node name when fetchGpuMetrics returns chips', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([sampleChip]));
-
+  it('shows a failed query and recovers on refresh', async () => {
+    vi.mocked(fetchGpuMetrics).mockRejectedValueOnce(new Error('query timed out'));
+    vi.mocked(fetchGpuMetrics).mockResolvedValue({ chips: [makeChip()], fetchedAt: '2026-01-01' });
     render(<MetricsPage />);
+    expect(await screen.findByText('query timed out')).toBeInTheDocument();
 
-    await waitFor(() => {
-      // GpuChipCard title format: "{nodeName} — {chip}"
-      expect(screen.getByText('gpu-node-1 — 0000:09:01_0')).toBeInTheDocument();
-    });
-  });
-
-  it('always renders MetricRequirements section', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([]));
-
-    render(<MetricsPage />);
-
-    // The MetricRequirements section box is titled "Metric Availability"
-    expect(screen.getByText('Metric Availability')).toBeInTheDocument();
-  });
-
-  it('shows GPU Power Summary section when chips are present', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([sampleChip]));
-
-    render(<MetricsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('GPU Power Summary')).toBeInTheDocument();
-    });
-  });
-
-  it('re-triggers fetch when refresh button is clicked', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([]));
-
-    render(<MetricsPage />);
-
-    // Wait for initial fetch to complete
-    await waitFor(() => {
-      expect(vi.mocked(fetchGpuMetrics)).toHaveBeenCalled();
-    });
-
-    const callsBefore = vi.mocked(fetchGpuMetrics).mock.calls.length;
-
-    fireEvent.click(screen.getByRole('button', { name: /refresh metrics/i }));
-
-    await waitFor(() => {
-      expect(vi.mocked(fetchGpuMetrics).mock.calls.length).toBeGreaterThan(callsBefore);
-    });
-  });
-
-  it('shows "Intel GPU — Metrics" heading', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([]));
-
-    render(<MetricsPage />);
-
-    expect(screen.getByText('Intel GPU — Metrics')).toBeInTheDocument();
-  });
-
-  it('shows power values for chip cards', async () => {
-    vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ loading: false }));
-    vi.mocked(fetchGpuMetrics).mockResolvedValue(makeMetrics([sampleChip]));
-
-    render(<MetricsPage />);
-
-    await waitFor(() => {
-      // formatWatts mock: "45.3 W" and "120.0 W"
-      expect(screen.getAllByText(/45\.3 W/).length).toBeGreaterThan(0);
-    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh metrics' }));
+    expect(await screen.findByText('GPU Power Summary')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('query timed out')).not.toBeInTheDocument());
   });
 });
