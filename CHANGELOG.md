@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-30
+
 ### Fixed
 
 - Keep data and links separate for each selected cluster. Show unknown allocation when pod access is limited.
