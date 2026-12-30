@@ -1,68 +1,44 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import SettingsPage from './SettingsPage';
 
-// Mock ConfigStore — vi.hoisted ensures mocks are available when vi.mock factory runs
-const { mockGet, mockSet, mockUpdate } = vi.hoisted(() => ({
-  mockGet: vi.fn(() => ({})),
-  mockSet: vi.fn(),
-  mockUpdate: vi.fn(),
-}));
+const { storeUpdate } = vi.hoisted(() => ({ storeUpdate: vi.fn() }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   ConfigStore: vi.fn().mockImplementation(() => ({
-    get: mockGet,
-    set: mockSet,
-    update: mockUpdate,
-    useConfig: vi.fn(() => () => ({})),
+    get: vi.fn(() => ({})),
+    set: storeUpdate,
+    update: storeUpdate,
   })),
 }));
 
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
+  NameValueTable: ({ rows }: { rows: Array<{ name: string; value: React.ReactNode }> }) => (
+    <dl>
+      {rows.map(r => (
+        <div key={r.name}>
+          <dt>{r.name}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  ),
+}));
+
 describe('SettingsPage', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockGet.mockReturnValue({});
-  });
-
-  it('renders all three configuration fields', () => {
+  it('shows blank fields when nothing is configured', () => {
     render(<SettingsPage />);
-    expect(screen.getByLabelText('Prometheus namespace')).toBeInTheDocument();
-    expect(screen.getByLabelText('Prometheus service name')).toBeInTheDocument();
-    expect(screen.getByLabelText('Prometheus port')).toBeInTheDocument();
+    expect(screen.getByLabelText('Prometheus namespace')).toHaveValue('');
+    expect(screen.getByLabelText('Prometheus service name')).toHaveValue('');
+    expect(screen.getByLabelText('Prometheus port')).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows placeholder text with examples', () => {
-    render(<SettingsPage />);
-    expect(screen.getByPlaceholderText(/observability/)).toBeInTheDocument();
-    expect(
-      screen.getByPlaceholderText(/monitoring-kube-prometheus-prometheus/)
-    ).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/9090/)).toBeInTheDocument();
-  });
-
-  it('loads values from ConfigStore when no data prop is provided', () => {
-    mockGet.mockReturnValue({
-      prometheusNamespace: 'observability',
-      prometheusService: 'monitoring-kube-prometheus-prometheus',
-      prometheusPort: '9090',
-    });
-    render(<SettingsPage />);
-    expect(screen.getByLabelText('Prometheus namespace')).toHaveValue('observability');
-    expect(screen.getByLabelText('Prometheus service name')).toHaveValue(
-      'monitoring-kube-prometheus-prometheus'
-    );
-    expect(screen.getByLabelText('Prometheus port')).toHaveValue('9090');
-  });
-
-  it('loads values from data prop when provided', () => {
+  it('shows the values Headlamp passes in', () => {
     render(
       <SettingsPage
-        data={{
-          prometheusNamespace: 'myns',
-          prometheusService: 'mysvc',
-          prometheusPort: '9091',
-        }}
+        data={{ prometheusNamespace: 'myns', prometheusService: 'mysvc', prometheusPort: '9091' }}
       />
     );
     expect(screen.getByLabelText('Prometheus namespace')).toHaveValue('myns');
@@ -70,55 +46,29 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('Prometheus port')).toHaveValue('9091');
   });
 
-  it('calls ConfigStore.update when namespace changes', () => {
-    render(<SettingsPage />);
-    const input = screen.getByLabelText('Prometheus namespace');
-    fireEvent.change(input, { target: { value: 'observability' } });
-    expect(mockUpdate).toHaveBeenCalledWith({ prometheusNamespace: 'observability' });
-  });
-
-  it('calls ConfigStore.update when service name changes', () => {
-    render(<SettingsPage />);
-    const input = screen.getByLabelText('Prometheus service name');
-    fireEvent.change(input, { target: { value: 'my-prometheus' } });
-    expect(mockUpdate).toHaveBeenCalledWith({ prometheusService: 'my-prometheus' });
-  });
-
-  it('calls ConfigStore.update when port changes', () => {
-    render(<SettingsPage />);
-    const input = screen.getByLabelText('Prometheus port');
-    fireEvent.change(input, { target: { value: '9091' } });
-    expect(mockUpdate).toHaveBeenCalledWith({ prometheusPort: '9091' });
-  });
-
-  it('calls onDataChange when provided and a field changes', () => {
+  it.each([
+    ['Prometheus namespace', 'prometheusNamespace'],
+    ['Prometheus service name', 'prometheusService'],
+    ['Prometheus port', 'prometheusPort'],
+  ])('reports an edit of %s without losing the other fields', (label, field) => {
     const onDataChange = vi.fn();
-    render(<SettingsPage onDataChange={onDataChange} />);
-    const input = screen.getByLabelText('Prometheus namespace');
-    fireEvent.change(input, { target: { value: 'observability' } });
-    expect(onDataChange).toHaveBeenCalledWith(
-      expect.objectContaining({ prometheusNamespace: 'observability' })
-    );
+    const data = { prometheusNamespace: 'a', prometheusService: 'b', prometheusPort: '1' };
+    render(<SettingsPage data={data} onDataChange={onDataChange} />);
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '9' } });
+    expect(onDataChange).toHaveBeenCalledWith({ ...data, [field]: '9' });
   });
 
-  it('does not call onDataChange when not provided', () => {
-    render(<SettingsPage />);
-    const input = screen.getByLabelText('Prometheus namespace');
-    fireEvent.change(input, { target: { value: 'observability' } });
-    // No crash, ConfigStore.update still called
-    expect(mockUpdate).toHaveBeenCalled();
+  it('leaves saving to Headlamp, so Cancel can discard edits', () => {
+    render(<SettingsPage data={{}} onDataChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Prometheus namespace'), { target: { value: 'x' } });
+    expect(storeUpdate).not.toHaveBeenCalled();
   });
 
-  it('shows blank fields when no config is stored', () => {
-    mockGet.mockReturnValue({});
-    render(<SettingsPage />);
-    expect(screen.getByLabelText('Prometheus namespace')).toHaveValue('');
-    expect(screen.getByLabelText('Prometheus service name')).toHaveValue('');
-    expect(screen.getByLabelText('Prometheus port')).toHaveValue('');
-  });
-
-  it('renders informational note about fallback behavior', () => {
-    render(<SettingsPage />);
-    expect(screen.getByText(/falls back/i)).toBeInTheDocument();
+  it('explains what is wrong with an invalid or incomplete configuration', () => {
+    render(<SettingsPage data={{ prometheusNamespace: '../kube-system', prometheusPort: '0' }} />);
+    expect(screen.getByLabelText('Prometheus namespace')).toBeInvalid();
+    expect(screen.getByText(/Not a valid Kubernetes namespace name/)).toBeInTheDocument();
+    expect(screen.getByText(/Required when a namespace or port is set/)).toBeInTheDocument();
+    expect(screen.getByText(/port number from 1 to 65535/)).toBeInTheDocument();
   });
 });

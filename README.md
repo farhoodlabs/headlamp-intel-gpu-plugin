@@ -47,10 +47,8 @@ configure it via the plugin settings page:
 
 **Settings → Plugins → intel-gpu**
 
-Set the **Prometheus Namespace**, **Prometheus Service Name**, and
-**Prometheus Port** fields. The configured service is tried first; if it is
-unreachable, the plugin falls back to the built-in default candidates. Leave
-all fields blank to use the defaults (backward-compatible with v1.1.0).
+Set the namespace and service name; the port defaults to 9090. The configured service is tried
+first, then the services above. Leave everything blank to use the defaults.
 
 ## RBAC
 

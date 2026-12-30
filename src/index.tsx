@@ -20,6 +20,7 @@ import {
 } from '@kinvolk/headlamp-plugin/lib';
 import React from 'react';
 import { IntelGpuDataProvider } from './api/IntelGpuDataContext';
+import { PLUGIN_NAME } from './api/pluginConfig';
 import DevicePluginsPage from './components/DevicePluginsPage';
 import { buildNodeGpuColumns } from './components/integrations/NodeColumns';
 import MetricsPage from './components/MetricsPage';
@@ -184,10 +185,7 @@ registerResourceTableColumnsProcessor(({ id, columns }) => {
 });
 
 // ---------------------------------------------------------------------------
-// Plugin settings — Prometheus service discovery configuration
-// Registers a settings page under Settings → Plugins → intel-gpu that
-// allows users to configure the Prometheus namespace/service/port for
-// non-default kube-prometheus-stack deployments.
+// Plugin settings — where to find Prometheus
 // ---------------------------------------------------------------------------
 
-registerPluginSettings('intel-gpu', SettingsPage, true);
+registerPluginSettings(PLUGIN_NAME, SettingsPage, true);

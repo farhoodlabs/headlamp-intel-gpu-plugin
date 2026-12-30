@@ -1,115 +1,96 @@
 /**
- * Plugin configuration for the intel-gpu Headlamp plugin.
+ * Plugin settings: where to find Prometheus.
  *
- * Uses Headlamp's ConfigStore API to persist user-configurable settings in
- * the browser's Redux store.  The settings are editable via the plugin
- * settings page (Settings → Plugins → intel-gpu) and readable at runtime
- * from both React components (useConfig hook) and non-React code
- * (get() method).
+ * Edited under Settings → Plugins → intel-gpu and stored by Headlamp's ConfigStore,
+ * which can be read from components (useConfig) and from plain functions (get).
  */
 
 import { ConfigStore } from '@kinvolk/headlamp-plugin/lib';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+/** Must match the name in package.json; Headlamp stores the settings page's data under it. */
+export const PLUGIN_NAME = 'intel-gpu';
 
-/**
- * Prometheus service discovery configuration.
- *
- * All fields are optional — when unset (empty string), the plugin falls
- * back to the built-in default service candidates, preserving backward
- * compatibility with existing kube-prometheus-stack deployments.
- */
+/** Every field is optional. Blank values mean "use the built-in candidates". */
 export interface PrometheusConfig {
-  /** Kubernetes namespace where Prometheus is deployed (e.g. "observability"). */
-  prometheusNamespace: string;
-  /** Kubernetes Service name for Prometheus (e.g. "monitoring-kube-prometheus-prometheus"). */
-  prometheusService: string;
-  /** Port number/name for the Prometheus service (e.g. "9090"). */
-  prometheusPort: string;
+  prometheusNamespace?: string;
+  prometheusService?: string;
+  /** Port number or port name. Defaults to 9090. */
+  prometheusPort?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Defaults
-// ---------------------------------------------------------------------------
-
-/** Empty-string defaults — unset values trigger fallback to built-in candidates. */
-export const DEFAULT_PROMETHEUS_CONFIG: PrometheusConfig = {
-  prometheusNamespace: '',
-  prometheusService: '',
-  prometheusPort: '',
-};
-
-/**
- * Built-in fallback service candidates (backward-compatible with v1.1.0).
- * Used when the user has not configured custom values.
- */
-export const DEFAULT_PROMETHEUS_SERVICES: ReadonlyArray<{
+export interface PrometheusService {
   namespace: string;
   service: string;
   port: string;
-}> = [
+}
+
+export const DEFAULT_PROMETHEUS_PORT = '9090';
+
+/** Services tried in order when nothing is configured, or the configured one is unreachable. */
+export const DEFAULT_PROMETHEUS_SERVICES: readonly PrometheusService[] = [
   { namespace: 'monitoring', service: 'kube-prometheus-stack-prometheus', port: '9090' },
   { namespace: 'monitoring', service: 'prometheus-operated', port: '9090' },
   { namespace: 'monitoring', service: 'prometheus', port: '9090' },
 ];
 
-// ---------------------------------------------------------------------------
-// ConfigStore
-// ---------------------------------------------------------------------------
-
-const PLUGIN_NAME = 'intel-gpu';
-
 export const prometheusConfigStore = new ConfigStore<PrometheusConfig>(PLUGIN_NAME);
 
-/**
- * Returns the current Prometheus configuration, merged with defaults.
- * Empty-string fields are treated as "not configured" and replaced by
- * the corresponding default (empty string = use fallback candidates).
- */
-export function getPrometheusConfig(): PrometheusConfig {
-  const stored = prometheusConfigStore.get();
-  return {
-    prometheusNamespace: stored?.prometheusNamespace ?? '',
-    prometheusService: stored?.prometheusService ?? '',
-    prometheusPort: stored?.prometheusPort ?? '',
-  };
+// ---------------------------------------------------------------------------
+// Validation — the values become part of an API server path, so anything that is
+// not a legal Kubernetes name is rejected instead of being sent.
+// ---------------------------------------------------------------------------
+
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+
+function isValidPort(port: string): boolean {
+  if (/^\d+$/.test(port)) {
+    const value = Number(port);
+    return value >= 1 && value <= 65535;
+  }
+  return DNS_LABEL.test(port);
 }
 
-/**
- * Returns the ordered list of service candidates for Prometheus discovery.
- *
- * If the user has configured all three fields (namespace, service, port),
- * that single candidate is tried first, followed by the built-in defaults
- * as fallback.  If only some fields are configured, the configured values
- * are still tried first (with defaults filling gaps), then the built-in
- * defaults follow.
- *
- * This preserves backward compatibility: unconfigured deployments get the
- * exact same candidate list as v1.1.0.
- */
-export function getPrometheusServiceCandidates(): Array<{
-  namespace: string;
-  service: string;
-  port: string;
-}> {
-  const cfg = getPrometheusConfig();
-  const candidates: Array<{ namespace: string; service: string; port: string }> = [];
+/** Returns a message per invalid field. An empty object means the config is usable. */
+export function validatePrometheusConfig(
+  config: PrometheusConfig
+): Partial<Record<keyof PrometheusConfig, string>> {
+  const namespace = config.prometheusNamespace?.trim() ?? '';
+  const service = config.prometheusService?.trim() ?? '';
+  const port = config.prometheusPort?.trim() ?? '';
+  const errors: Partial<Record<keyof PrometheusConfig, string>> = {};
 
-  // If user configured a full custom service, try it first
-  if (cfg.prometheusNamespace && cfg.prometheusService && cfg.prometheusPort) {
-    candidates.push({
-      namespace: cfg.prometheusNamespace,
-      service: cfg.prometheusService,
-      port: cfg.prometheusPort,
-    });
+  if (namespace && !DNS_LABEL.test(namespace)) {
+    errors.prometheusNamespace = 'Not a valid Kubernetes namespace name.';
+  } else if (!namespace && (service || port)) {
+    errors.prometheusNamespace = 'Required when a service or port is set.';
   }
-
-  // Always include the built-in defaults as fallback
-  for (const svc of DEFAULT_PROMETHEUS_SERVICES) {
-    candidates.push({ ...svc });
+  if (service && !DNS_LABEL.test(service)) {
+    errors.prometheusService = 'Not a valid Kubernetes service name.';
+  } else if (!service && (namespace || port)) {
+    errors.prometheusService = 'Required when a namespace or port is set.';
   }
+  if (port && !isValidPort(port)) {
+    errors.prometheusPort = 'Use a port number from 1 to 65535, or a port name.';
+  }
+  return errors;
+}
 
-  return candidates;
+// ---------------------------------------------------------------------------
+// Candidate list
+// ---------------------------------------------------------------------------
+
+/** The configured service first, when it is complete and valid, then the built-in candidates. */
+export function getPrometheusServiceCandidates(
+  config: PrometheusConfig = prometheusConfigStore.get() ?? {}
+): PrometheusService[] {
+  const namespace = config.prometheusNamespace?.trim();
+  const service = config.prometheusService?.trim();
+  const isUsable =
+    namespace && service && Object.keys(validatePrometheusConfig(config)).length === 0;
+
+  if (!isUsable) return [...DEFAULT_PROMETHEUS_SERVICES];
+  return [
+    { namespace, service, port: config.prometheusPort?.trim() || DEFAULT_PROMETHEUS_PORT },
+    ...DEFAULT_PROMETHEUS_SERVICES,
+  ];
 }

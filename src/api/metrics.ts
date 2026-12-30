@@ -55,18 +55,6 @@ interface PrometheusResponse {
   };
 }
 
-/**
- * Service discovery: find the Prometheus service.
- *
- * Tries user-configured service first (if set via plugin settings), then
- * falls back to the built-in default candidates (kube-prometheus-stack,
- * prometheus-operated, prometheus — all in the monitoring namespace).
- *
- * The candidate list is built dynamically from ConfigStore settings so
- * deployments using a non-default namespace/service (e.g. observability /
- * monitoring-kube-prometheus-prometheus) can be supported without code
- * changes.
- */
 async function queryPrometheus(query: string, prometheusPath: string): Promise<PrometheusResult[]> {
   const encoded = encodeURIComponent(query);
   const path = `${prometheusPath}/api/v1/query?query=${encoded}`;
@@ -77,9 +65,9 @@ async function queryPrometheus(query: string, prometheusPath: string): Promise<P
   return raw.data?.result ?? [];
 }
 
+/** Finds a reachable Prometheus: the configured service first, then the built-in candidates. */
 async function findPrometheusPath(): Promise<string | null> {
-  const candidates = getPrometheusServiceCandidates();
-  for (const { namespace, service, port } of candidates) {
+  for (const { namespace, service, port } of getPrometheusServiceCandidates()) {
     const basePath = `/api/v1/namespaces/${namespace}/services/${service}:${port}/proxy`;
     try {
       const raw = (await ApiProxy.request(`${basePath}/api/v1/query?query=1`, {
@@ -93,14 +81,10 @@ async function findPrometheusPath(): Promise<string | null> {
   return null;
 }
 
-/**
- * Returns a human-readable list of service candidates that were checked
- * during discovery.  Used for error reporting in the Metrics page.
- */
+/** The services discovery tries, for the Metrics page's error message. */
 export function getCheckedServicesDescription(): string {
-  const candidates = getPrometheusServiceCandidates();
-  return candidates
-    .map(({ namespace, service, port }) => `${service}:${port} (${namespace} namespace)`)
+  return getPrometheusServiceCandidates()
+    .map(({ namespace, service, port }) => `${namespace}/${service}:${port}`)
     .join(', ');
 }
 

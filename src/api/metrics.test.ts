@@ -17,6 +17,7 @@ import {
   DEFAULT_PROMETHEUS_SERVICES,
   getPrometheusServiceCandidates,
   prometheusConfigStore,
+  validatePrometheusConfig,
 } from './pluginConfig';
 
 // ---------------------------------------------------------------------------
@@ -91,8 +92,10 @@ function mockRequestWithChipResults(): void {
   };
   let callIndex = 0;
   vi.mocked(ApiProxy.request).mockImplementation(() => {
-    const result =
-      calls[callIndex] ?? { status: 'success', data: { resultType: 'vector', result: [] } };
+    const result = calls[callIndex] ?? {
+      status: 'success',
+      data: { resultType: 'vector', result: [] },
+    };
     callIndex++;
     return Promise.resolve(result);
   });
@@ -173,7 +176,7 @@ describe('metrics — pluginConfig', () => {
         prometheusPort: '',
       });
       const candidates = getPrometheusServiceCandidates();
-      // Only defaults, since not all three fields are set
+      // Only defaults, since the service name is missing
       expect(candidates).toHaveLength(3);
       expect(candidates[0].namespace).toBe('monitoring');
     });
@@ -203,6 +206,47 @@ describe('metrics — pluginConfig', () => {
   });
 });
 
+describe('metrics — validatePrometheusConfig', () => {
+  const candidateFor = (namespace: string, service: string, port = '') =>
+    getPrometheusServiceCandidates({
+      prometheusNamespace: namespace,
+      prometheusService: service,
+      prometheusPort: port,
+    });
+
+  it('accepts an empty config, port numbers and port names', () => {
+    expect(validatePrometheusConfig({})).toEqual({});
+    for (const prometheusPort of ['', '80', '65535', 'http-web']) {
+      expect(
+        validatePrometheusConfig({
+          prometheusNamespace: 'obs',
+          prometheusService: 'prom',
+          prometheusPort,
+        })
+      ).toEqual({});
+    }
+  });
+
+  it('defaults the port and trims whitespace', () => {
+    expect(candidateFor(' obs ', ' prom ')[0]).toEqual({
+      namespace: 'obs',
+      service: 'prom',
+      port: '9090',
+    });
+  });
+
+  it.each([
+    ['../../secrets', 'prom', '9090'],
+    ['obs', 'prom/proxy?x=', '9090'],
+    ['obs', 'Prom', '9090'],
+    ['obs', 'prom', '0'],
+    ['obs', 'prom', '70000'],
+    ['obs', 'prom', '9090/proxy'],
+  ])('never builds a request path from %s / %s / %s', (namespace, service, port) => {
+    expect(candidateFor(namespace, service, port)).toEqual([...DEFAULT_PROMETHEUS_SERVICES]);
+  });
+});
+
 describe('metrics — getCheckedServicesDescription', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -215,8 +259,7 @@ describe('metrics — getCheckedServicesDescription', () => {
 
   it('describes default services when no config is set', () => {
     const desc = getCheckedServicesDescription();
-    expect(desc).toContain('kube-prometheus-stack-prometheus:9090');
-    expect(desc).toContain('monitoring namespace');
+    expect(desc).toContain('monitoring/kube-prometheus-stack-prometheus:9090');
   });
 
   it('includes custom service in description when configured', () => {
@@ -226,8 +269,7 @@ describe('metrics — getCheckedServicesDescription', () => {
       prometheusPort: '9090',
     });
     const desc = getCheckedServicesDescription();
-    expect(desc).toContain('monitoring-kube-prometheus-prometheus:9090');
-    expect(desc).toContain('observability namespace');
+    expect(desc).toContain('observability/monitoring-kube-prometheus-prometheus:9090');
     // Still includes defaults
     expect(desc).toContain('kube-prometheus-stack-prometheus:9090');
   });

@@ -1,164 +1,134 @@
 /**
- * SettingsPage — Plugin settings for the intel-gpu Headlamp plugin.
+ * SettingsPage — plugin settings, shown under Settings → Plugins → intel-gpu.
  *
- * Allows users to configure the Prometheus service discovery parameters
- * (namespace, service name, port) so the Metrics page works with
- * non-default kube-prometheus-stack deployments.
- *
- * When all three fields are left blank, the plugin falls back to the
- * built-in default candidates (monitoring/kube-prometheus-stack-prometheus:9090,
- * monitoring/prometheus-operated:9090, monitoring/prometheus:9090),
- * preserving backward compatibility.
+ * Headlamp owns the draft: it passes the current values in `data`, takes edits through
+ * `onDataChange`, and writes them to the ConfigStore when the user presses Save. Nothing
+ * is stored from here, so Cancel discards the edits.
  */
 
-import { ConfigStore } from '@kinvolk/headlamp-plugin/lib';
 import { PluginSettingsDetailsProps } from '@kinvolk/headlamp-plugin/lib';
-import React, { useState } from 'react';
-import { PrometheusConfig } from '../api/pluginConfig';
+import { NameValueTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import React from 'react';
+import {
+  DEFAULT_PROMETHEUS_PORT,
+  DEFAULT_PROMETHEUS_SERVICES,
+  PrometheusConfig,
+  validatePrometheusConfig,
+} from '../api/pluginConfig';
 
-// ---------------------------------------------------------------------------
-// ConfigStore instance for reading/writing persisted settings
-// ---------------------------------------------------------------------------
-
-const configStore = new ConfigStore<PrometheusConfig>('intel-gpu');
-
-// ---------------------------------------------------------------------------
-// Input component
-// ---------------------------------------------------------------------------
-
+// Headlamp does not publish its palette as CSS variables, so colours are inherited from
+// the active theme instead of being guessed here.
 const inputStyle: React.CSSProperties = {
   width: '100%',
+  maxWidth: '420px',
   padding: '8px 12px',
-  border: '1px solid var(--mui-palette-divider, #ccc)',
+  border: '1px solid currentColor',
   borderRadius: '4px',
-  backgroundColor: 'var(--mui-palette-background-paper, #fff)',
-  color: 'var(--mui-palette-text-primary, #333)',
-  fontSize: '14px',
+  background: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
   boxSizing: 'border-box',
 };
 
-const labelStyle: React.CSSProperties = {
-  display: 'block',
-  marginBottom: '4px',
-  fontSize: '14px',
-  fontWeight: 500,
-  color: 'var(--mui-palette-text-primary, #333)',
-};
+const helpStyle: React.CSSProperties = { fontSize: '0.85em', opacity: 0.8, marginTop: '4px' };
 
-const helpTextStyle: React.CSSProperties = {
-  fontSize: '12px',
-  color: 'var(--mui-palette-text-secondary, #666)',
-  marginTop: '4px',
-};
+interface FieldProps {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  help: string;
+  error?: string;
+  onChange: (value: string) => void;
+}
 
-// ---------------------------------------------------------------------------
-// Settings page
-// ---------------------------------------------------------------------------
-
-export default function SettingsPage({ data, onDataChange }: PluginSettingsDetailsProps) {
-  // Read current config from ConfigStore, falling back to data prop or defaults
-  const stored = configStore.get();
-  const initial: PrometheusConfig = {
-    prometheusNamespace: data?.prometheusNamespace ?? stored?.prometheusNamespace ?? '',
-    prometheusService: data?.prometheusService ?? stored?.prometheusService ?? '',
-    prometheusPort: data?.prometheusPort ?? stored?.prometheusPort ?? '',
-  };
-
-  const [namespace, setNamespace] = useState(initial.prometheusNamespace);
-  const [service, setService] = useState(initial.prometheusService);
-  const [port, setPort] = useState(initial.prometheusPort);
-
-  function handleChange(field: keyof PrometheusConfig, value: string): void {
-    const updated: PrometheusConfig = {
-      prometheusNamespace: field === 'prometheusNamespace' ? value : namespace,
-      prometheusService: field === 'prometheusService' ? value : service,
-      prometheusPort: field === 'prometheusPort' ? value : port,
-    };
-
-    // Update local state
-    if (field === 'prometheusNamespace') setNamespace(value);
-    if (field === 'prometheusService') setService(value);
-    if (field === 'prometheusPort') setPort(value);
-
-    // Persist to ConfigStore (readable by non-React code like metrics.ts)
-    configStore.update({ [field]: value } as Partial<PrometheusConfig>);
-
-    // Also notify Headlamp's plugin settings infrastructure
-    if (onDataChange) {
-      onDataChange(updated);
-    }
-  }
-
+function Field({ id, label, value, placeholder, help, error, onChange }: FieldProps) {
   return (
-    <div style={{ maxWidth: '600px' }}>
-      <p style={{ ...helpTextStyle, marginBottom: '20px' }}>
-        Configure the Prometheus service used for GPU power metrics. Leave all fields blank to use
-        the default discovery (monitoring namespace, kube-prometheus-stack-prometheus /
-        prometheus-operated / prometheus, port 9090).
-      </p>
-
-      <div style={{ marginBottom: '16px' }}>
-        <label style={labelStyle} htmlFor="prometheus-namespace">
-          Prometheus Namespace
-        </label>
-        <input
-          id="prometheus-namespace"
-          type="text"
-          value={namespace}
-          onChange={e => handleChange('prometheusNamespace', e.target.value)}
-          placeholder="e.g. observability (blank = use defaults)"
-          style={inputStyle}
-          aria-label="Prometheus namespace"
-        />
-        <p style={helpTextStyle}>Kubernetes namespace where the Prometheus service is deployed.</p>
-      </div>
-
-      <div style={{ marginBottom: '16px' }}>
-        <label style={labelStyle} htmlFor="prometheus-service">
-          Prometheus Service Name
-        </label>
-        <input
-          id="prometheus-service"
-          type="text"
-          value={service}
-          onChange={e => handleChange('prometheusService', e.target.value)}
-          placeholder="e.g. monitoring-kube-prometheus-prometheus (blank = use defaults)"
-          style={inputStyle}
-          aria-label="Prometheus service name"
-        />
-        <p style={helpTextStyle}>Kubernetes Service name for the Prometheus instance.</p>
-      </div>
-
-      <div style={{ marginBottom: '16px' }}>
-        <label style={labelStyle} htmlFor="prometheus-port">
-          Prometheus Port
-        </label>
-        <input
-          id="prometheus-port"
-          type="text"
-          value={port}
-          onChange={e => handleChange('prometheusPort', e.target.value)}
-          placeholder="e.g. 9090 (blank = use defaults)"
-          style={inputStyle}
-          aria-label="Prometheus port"
-        />
-        <p style={helpTextStyle}>Port number or name for the Prometheus service.</p>
-      </div>
-
-      <div
-        style={{
-          padding: '12px',
-          backgroundColor: 'var(--mui-palette-background-default, #fafafa)',
-          borderRadius: '4px',
-          border: '1px solid var(--mui-palette-divider, #e0e0e0)',
-        }}
-      >
-        <p style={{ ...helpTextStyle, margin: 0 }}>
-          <strong>Note:</strong> The configured service is tried first. If it is unreachable, the
-          plugin falls back to the built-in default candidates. Changes take effect on the next
-          metrics fetch.
-        </p>
+    <div>
+      <input
+        id={id}
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onChange={event => onChange(event.target.value)}
+        style={inputStyle}
+        aria-label={label}
+        aria-invalid={Boolean(error)}
+        aria-describedby={`${id}-help`}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <div id={`${id}-help`} role={error ? 'alert' : undefined} style={helpStyle}>
+        {error ? `⚠ ${error}` : help}
       </div>
     </div>
+  );
+}
+
+export default function SettingsPage({ data, onDataChange }: PluginSettingsDetailsProps) {
+  const config: PrometheusConfig = data ?? {};
+  const errors = validatePrometheusConfig(config);
+
+  const update = (field: keyof PrometheusConfig) => (value: string) =>
+    onDataChange?.({ ...config, [field]: value });
+
+  return (
+    <>
+      <p>
+        The Metrics page reads GPU power from Prometheus. Leave these fields blank to try the usual
+        kube-prometheus-stack services:{' '}
+        {DEFAULT_PROMETHEUS_SERVICES.map(s => `${s.namespace}/${s.service}`).join(', ')}.
+      </p>
+      <NameValueTable
+        rows={[
+          {
+            name: 'Prometheus namespace',
+            value: (
+              <Field
+                id="intel-gpu-prometheus-namespace"
+                label="Prometheus namespace"
+                value={config.prometheusNamespace ?? ''}
+                placeholder="observability"
+                help="Namespace the Prometheus service runs in."
+                error={errors.prometheusNamespace}
+                onChange={update('prometheusNamespace')}
+              />
+            ),
+          },
+          {
+            name: 'Prometheus service name',
+            value: (
+              <Field
+                id="intel-gpu-prometheus-service"
+                label="Prometheus service name"
+                value={config.prometheusService ?? ''}
+                placeholder="monitoring-kube-prometheus-prometheus"
+                help="Name of the Kubernetes Service."
+                error={errors.prometheusService}
+                onChange={update('prometheusService')}
+              />
+            ),
+          },
+          {
+            name: 'Prometheus port',
+            value: (
+              <Field
+                id="intel-gpu-prometheus-port"
+                label="Prometheus port"
+                value={config.prometheusPort ?? ''}
+                placeholder={DEFAULT_PROMETHEUS_PORT}
+                help={`Port number or name. Defaults to ${DEFAULT_PROMETHEUS_PORT}.`}
+                error={errors.prometheusPort}
+                onChange={update('prometheusPort')}
+              />
+            ),
+          },
+        ]}
+      />
+      <p style={helpStyle}>
+        The configured service is tried first. If it does not answer, the plugin falls back to the
+        services above. Invalid settings are ignored.
+      </p>
+    </>
   );
 }
