@@ -100,7 +100,7 @@ export interface GpuDevicePluginStatus {
 }
 
 export interface GpuDevicePlugin extends KubeObject {
-  spec: GpuDevicePluginSpec;
+  spec?: GpuDevicePluginSpec;
   status?: GpuDevicePluginStatus;
 }
 
@@ -176,7 +176,7 @@ export function getGpuResources(resources: NodeResources | undefined): Record<st
 export function getGpuResourceRows(node: IntelGpuNode): Array<{ name: string; value: string }> {
   const allocatable = getGpuResources(node.status?.allocatable);
   return Object.entries(getGpuResources(node.status?.capacity)).map(([key, capacity]) => {
-    const available = allocatable[key] ?? '0';
+    const available = allocatable[key] ?? 'Unknown';
     return {
       name: `${formatGpuResourceName(key)} allocatable`,
       value: available === capacity ? capacity : `${available} of ${capacity}`,
@@ -184,19 +184,14 @@ export function getGpuResourceRows(node: IntelGpuNode): Array<{ name: string; va
   });
 }
 
-/** Sum of the resources that hand out GPUs (i915 and xe) */
-function sumGpuResources(resources: Record<string, string | number | undefined> = {}): number {
-  return (
-    parseQuantity(resources[INTEL_GPU_RESOURCE]) + parseQuantity(resources[INTEL_GPU_XE_RESOURCE])
-  );
-}
+const SLOT_RESOURCES = [INTEL_GPU_RESOURCE, INTEL_GPU_XE_RESOURCE, 'gpu.intel.com/dxg'];
 
 /**
  * How many containers can be given a GPU on this node. The device plugin advertises each
  * GPU `sharedDevNum` times, so this is not the number of GPUs.
  */
 export function getNodeGpuSlots(node: IntelGpuNode): number {
-  return sumGpuResources(node.status?.capacity);
+  return SLOT_RESOURCES.reduce((sum, key) => sum + parseQuantity(node.status?.capacity?.[key]), 0);
 }
 
 /** The GpuDevicePlugin whose DaemonSet serves this node */
@@ -205,13 +200,14 @@ export function findNodeDevicePlugin(
   plugins: GpuDevicePlugin[]
 ): GpuDevicePlugin | undefined {
   const labels = node.metadata.labels ?? {};
-  return (
-    plugins.find(plugin => plugin.status?.nodeNames?.includes(node.metadata.name)) ??
-    plugins.find(plugin => {
-      const selector = Object.entries(plugin.spec.nodeSelector ?? {});
-      return selector.length > 0 && selector.every(([key, value]) => labels[key] === value);
-    })
-  );
+  const owners = plugins.filter(p => p.status?.nodeNames?.includes(node.metadata.name));
+  const matches = owners.length
+    ? owners
+    : plugins.filter(plugin => {
+        const selector = Object.entries(plugin.spec?.nodeSelector ?? {});
+        return selector.length > 0 && selector.every(([key, value]) => labels[key] === value);
+      });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**
@@ -230,7 +226,16 @@ export function getNodeGpuCount(
 
   const plugin = findNodeDevicePlugin(node, plugins);
   const slots = getNodeGpuSlots(node);
-  return plugin && slots > 0 ? Math.round(slots / (plugin.spec.sharedDevNum ?? 1)) : null;
+  if (!plugin?.spec || !slots) return null;
+  const shares = plugin.spec.sharedDevNum ?? 1;
+  if (
+    !Number.isInteger(shares) ||
+    shares < 1 ||
+    SLOT_RESOURCES.some(key => parseQuantity(node.status?.capacity?.[key]) % shares !== 0)
+  ) {
+    return null;
+  }
+  return slots / shares;
 }
 
 /** Physical GPUs, plus the slots they are shared into when that differs, e.g. "1 (12 slots)" */
@@ -428,26 +433,58 @@ export interface GpuAllocation {
   used: number;
   /** Slots the scheduler can hand out */
   allocatable: number;
+  free: number;
+  deficit: number;
+  incomplete: boolean;
 }
 
 /** A pod holds its GPUs from the moment it is scheduled until it finishes. */
-function holdsAllocation(pod: IntelGpuPod): boolean {
+export function holdsAllocation(pod: IntelGpuPod): boolean {
   const phase = pod.status?.phase;
   return Boolean(pod.spec?.nodeName) && phase !== 'Succeeded' && phase !== 'Failed';
 }
 
 /** GPU slots in use and available on the given nodes. Every view uses this one calculation. */
 export function getGpuAllocation(nodes: IntelGpuNode[], pods: IntelGpuPod[]): GpuAllocation {
-  const names = new Set(nodes.map(node => node.metadata.name));
-  return {
-    used: pods
-      .filter(pod => holdsAllocation(pod) && names.has(pod.spec?.nodeName ?? ''))
-      .reduce((sum, pod) => sum + sumGpuResources(getPodGpuRequests(pod)), 0),
-    allocatable: nodes.reduce((sum, node) => sum + sumGpuResources(node.status?.allocatable), 0),
-  };
+  const requests = new Map<string, Record<string, number>>();
+  for (const pod of pods) {
+    const name = pod.spec?.nodeName;
+    if (!name || !holdsAllocation(pod)) continue;
+    const totals = requests.get(name) ?? {};
+    const resources = getPodGpuRequests(pod);
+    for (const key of SLOT_RESOURCES) totals[key] = (totals[key] ?? 0) + (resources[key] ?? 0);
+    requests.set(name, totals);
+  }
+
+  // A loss on one node or driver cannot consume free slots on another.
+  let used = 0;
+  let allocatable = 0;
+  let free = 0;
+  let deficit = 0;
+  let incomplete = false;
+  for (const node of nodes) {
+    const totals = requests.get(node.metadata.name);
+    for (const key of SLOT_RESOURCES) {
+      const held = totals?.[key] ?? 0;
+      used += held;
+      const value = node.status?.allocatable?.[key];
+      if (value === undefined && (node.status?.capacity?.[key] !== undefined || held)) {
+        incomplete = true;
+        continue;
+      }
+      const slots = parseQuantity(value);
+      allocatable += slots;
+      free += Math.max(0, slots - held);
+      deficit += Math.max(0, held - slots);
+    }
+  }
+  return { used, allocatable, free, deficit, incomplete };
 }
 
-export function getAllocationPercent({ used, allocatable }: GpuAllocation): number {
+export function getAllocationPercent({
+  used,
+  allocatable,
+}: Pick<GpuAllocation, 'used' | 'allocatable'>): number {
   return allocatable > 0 ? Math.round((used / allocatable) * 100) : 0;
 }
 
@@ -488,7 +525,10 @@ export function getPodProblem(pod: IntelGpuPod): PodProblem | null {
 }
 
 export function getPodRestarts(pod: IntelGpuPod): number {
-  return pod.status?.containerStatuses?.reduce((sum, c) => sum + c.restartCount, 0) ?? 0;
+  return [
+    ...(pod.status?.initContainerStatuses ?? []),
+    ...(pod.status?.containerStatuses ?? []),
+  ].reduce((sum, c) => sum + c.restartCount, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -553,6 +593,7 @@ export function formatGpuResourceName(resourceKey: string): string {
   const map: Record<string, string> = {
     i915: 'GPU (i915)',
     xe: 'GPU (Xe)',
+    dxg: 'GPU (WSL)',
     millicores: 'GPU Millicores',
     'memory.max': 'GPU Memory (max)',
     tiles: 'GPU Tiles',

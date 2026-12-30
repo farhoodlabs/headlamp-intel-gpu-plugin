@@ -6,6 +6,7 @@
  */
 
 import { ConfigStore } from '@kinvolk/headlamp-plugin/lib';
+import { english, Translate } from '../i18n';
 
 /** Must match the name in package.json; Headlamp stores the settings page's data under it. */
 export const PLUGIN_NAME = 'intel-gpu';
@@ -52,7 +53,8 @@ function isValidPort(port: string): boolean {
 
 /** Returns a message per invalid field. An empty object means the config is usable. */
 export function validatePrometheusConfig(
-  config: PrometheusConfig
+  config: PrometheusConfig,
+  t: Translate = english
 ): Partial<Record<keyof PrometheusConfig, string>> {
   const namespace = config.prometheusNamespace?.trim() ?? '';
   const service = config.prometheusService?.trim() ?? '';
@@ -60,17 +62,17 @@ export function validatePrometheusConfig(
   const errors: Partial<Record<keyof PrometheusConfig, string>> = {};
 
   if (namespace && !DNS_LABEL.test(namespace)) {
-    errors.prometheusNamespace = 'Not a valid Kubernetes namespace name.';
+    errors.prometheusNamespace = t('Not a valid Kubernetes namespace name.');
   } else if (!namespace && (service || port)) {
-    errors.prometheusNamespace = 'Required when a service or port is set.';
+    errors.prometheusNamespace = t('Required when a service or port is set.');
   }
   if (service && !DNS_LABEL.test(service)) {
-    errors.prometheusService = 'Not a valid Kubernetes service name.';
+    errors.prometheusService = t('Not a valid Kubernetes service name.');
   } else if (!service && (namespace || port)) {
-    errors.prometheusService = 'Required when a namespace or port is set.';
+    errors.prometheusService = t('Required when a namespace or port is set.');
   }
   if (port && !isValidPort(port)) {
-    errors.prometheusPort = 'Use a port number from 1 to 65535, or a port name.';
+    errors.prometheusPort = t('Use a port number from 1 to 65535, or a port name.');
   }
   return errors;
 }

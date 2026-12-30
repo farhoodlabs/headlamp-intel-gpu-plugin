@@ -9,14 +9,22 @@
  */
 
 import {
+  K8s,
+  PluginSettingsDetailsProps,
   registerDetailsViewSection,
   registerPluginSettings,
   registerResourceTableColumnsProcessor,
   registerRoute,
   registerSidebarEntry,
+  useTranslation,
 } from '@kinvolk/headlamp-plugin/lib';
 import React from 'react';
-import { IntelGpuDataProvider } from './api/IntelGpuDataContext';
+import { GpuCluster } from './api/cluster';
+import {
+  DevicePluginsProvider,
+  GpuPodsProvider,
+  IntelGpuDataProvider,
+} from './api/IntelGpuDataContext';
 import { getRawObject, isGpuRequestingPod, isIntelGpuNode } from './api/k8s';
 import { PLUGIN_NAME } from './api/pluginConfig';
 import DevicePluginsPage from './components/DevicePluginsPage';
@@ -28,6 +36,7 @@ import OverviewPage from './components/OverviewPage';
 import PodDetailSection from './components/PodDetailSection';
 import PodsPage from './components/PodsPage';
 import SettingsPage from './components/SettingsPage';
+import { english, Translate, TranslationContext } from './i18n';
 
 // ---------------------------------------------------------------------------
 // Sidebar entries
@@ -87,15 +96,43 @@ registerSidebarEntry({
 // Headlamp shows `name` in the browser's title, and <Link routeName> looks routes up by it.
 // ---------------------------------------------------------------------------
 
+// Older Headlamp versions do not provide the plugin translation hook.
+const useLocale = useTranslation ?? (() => ({ t: english, ready: true }));
+function Translations({ children }: { children: React.ReactNode }) {
+  const { t, ready } = useLocale('intel-gpu');
+  const translate: Translate = (key, values) => t(key, values) || english(key, values);
+  return (
+    <TranslationContext.Provider value={ready ? translate : english}>
+      {children}
+    </TranslationContext.Provider>
+  );
+}
+
+function ClusterPages({ children }: { children: React.ReactNode }) {
+  const clusters = K8s.useSelectedClusters();
+  return (
+    <Translations>
+      {clusters.map(cluster => (
+        <GpuCluster.Provider key={cluster} value={cluster}>
+          {clusters.length > 1 && <h2>{cluster}</h2>}
+          {children}
+        </GpuCluster.Provider>
+      ))}
+    </Translations>
+  );
+}
+
 registerRoute({
   path: '/intel-gpu',
   sidebar: 'intel-gpu-overview',
   name: 'Intel GPU Overview',
   exact: true,
   component: () => (
-    <IntelGpuDataProvider>
-      <OverviewPage />
-    </IntelGpuDataProvider>
+    <ClusterPages>
+      <IntelGpuDataProvider>
+        <OverviewPage />
+      </IntelGpuDataProvider>
+    </ClusterPages>
   ),
 });
 
@@ -105,9 +142,11 @@ registerRoute({
   name: 'Intel GPU Device Plugins',
   exact: true,
   component: () => (
-    <IntelGpuDataProvider>
-      <DevicePluginsPage />
-    </IntelGpuDataProvider>
+    <ClusterPages>
+      <DevicePluginsProvider>
+        <DevicePluginsPage />
+      </DevicePluginsProvider>
+    </ClusterPages>
   ),
 });
 
@@ -117,9 +156,11 @@ registerRoute({
   name: 'Intel GPU Nodes',
   exact: true,
   component: () => (
-    <IntelGpuDataProvider>
-      <NodesPage />
-    </IntelGpuDataProvider>
+    <ClusterPages>
+      <IntelGpuDataProvider>
+        <NodesPage />
+      </IntelGpuDataProvider>
+    </ClusterPages>
   ),
 });
 
@@ -129,9 +170,11 @@ registerRoute({
   name: 'Intel GPU Pods',
   exact: true,
   component: () => (
-    <IntelGpuDataProvider>
-      <PodsPage />
-    </IntelGpuDataProvider>
+    <ClusterPages>
+      <GpuPodsProvider>
+        <PodsPage />
+      </GpuPodsProvider>
+    </ClusterPages>
   ),
 });
 
@@ -140,7 +183,11 @@ registerRoute({
   sidebar: 'intel-gpu-metrics',
   name: 'Intel GPU Metrics',
   exact: true,
-  component: () => <MetricsPage />,
+  component: () => (
+    <ClusterPages>
+      <MetricsPage />
+    </ClusterPages>
+  ),
 });
 
 // ---------------------------------------------------------------------------
@@ -153,13 +200,25 @@ registerRoute({
 registerDetailsViewSection(({ resource }) => {
   if (resource?.kind !== 'Node') return null;
   const node = getRawObject(resource);
-  return isIntelGpuNode(node) ? <NodeDetailSection node={node} cluster={resource.cluster} /> : null;
+  return isIntelGpuNode(node) ? (
+    <Translations>
+      <GpuCluster.Provider value={resource.cluster}>
+        <NodeDetailSection node={node} cluster={resource.cluster} />
+      </GpuCluster.Provider>
+    </Translations>
+  ) : null;
 });
 
 registerDetailsViewSection(({ resource }) => {
   if (resource?.kind !== 'Pod') return null;
   const pod = getRawObject(resource);
-  return isGpuRequestingPod(pod) ? <PodDetailSection pod={pod} /> : null;
+  return isGpuRequestingPod(pod) ? (
+    <Translations>
+      <GpuCluster.Provider value={resource.cluster}>
+        <PodDetailSection pod={pod} />
+      </GpuCluster.Provider>
+    </Translations>
+  ) : null;
 });
 
 // ---------------------------------------------------------------------------
@@ -174,4 +233,12 @@ registerResourceTableColumnsProcessor(({ id, columns }) =>
 // Plugin settings — where to find Prometheus
 // ---------------------------------------------------------------------------
 
-registerPluginSettings(PLUGIN_NAME, SettingsPage, true);
+registerPluginSettings(
+  PLUGIN_NAME,
+  (props: PluginSettingsDetailsProps) => (
+    <Translations>
+      <SettingsPage {...props} />
+    </Translations>
+  ),
+  true
+);

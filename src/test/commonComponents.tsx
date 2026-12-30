@@ -38,10 +38,18 @@ export const StatusLabel = ({ status, children }: { status: string } & Children)
 
 export const Link = ({
   routeName,
+  activeCluster,
   params = {},
   children,
-}: { routeName: string; params?: Record<string, string | undefined> } & Children) => (
-  <a href={['', routeName, params.namespace, params.name].filter(p => p !== undefined).join('/')}>
+}: {
+  activeCluster?: string;
+  routeName: string;
+  params?: Record<string, string | undefined>;
+} & Children) => (
+  <a
+    data-cluster={activeCluster}
+    href={['', routeName, params.namespace, params.name].filter(p => p !== undefined).join('/')}
+  >
     {children}
   </a>
 );

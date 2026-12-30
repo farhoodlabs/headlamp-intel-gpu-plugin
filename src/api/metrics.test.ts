@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock ApiProxy before importing modules that depend on it
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  ApiProxy: { request: vi.fn() },
+  ApiProxy: { request: vi.fn(), clusterRequest: vi.fn() },
   ConfigStore: vi.fn().mockImplementation(() => ({
     get: vi.fn(() => ({})),
     set: vi.fn(),
@@ -49,7 +49,7 @@ function mockRequestWithChipResults(): void {
         resultType: 'vector',
         result: [
           {
-            metric: { chip: '0000:09:01_0', instance: '10.0.0.1:9100', chip_name: 'i915' },
+            metric: { chip: '0000:09:01_0', instance: 'exporter.example:9100', chip_name: 'i915' },
             value: [1234567890, '1'],
           },
         ],
@@ -62,7 +62,7 @@ function mockRequestWithChipResults(): void {
         resultType: 'vector',
         result: [
           {
-            metric: { chip: '0000:09:01_0', instance: '10.0.0.1:9100' },
+            metric: { chip: '0000:09:01_0', instance: 'exporter.example:9100' },
             value: [1234567890, '45.3'],
           },
         ],
@@ -75,7 +75,7 @@ function mockRequestWithChipResults(): void {
         resultType: 'vector',
         result: [
           {
-            metric: { chip: '0000:09:01_0', instance: '10.0.0.1:9100' },
+            metric: { chip: '0000:09:01_0', instance: 'exporter.example:9100' },
             value: [1234567890, '120'],
           },
         ],
@@ -88,7 +88,7 @@ function mockRequestWithChipResults(): void {
         resultType: 'vector',
         result: [
           {
-            metric: { instance: '10.0.0.1:9100', nodename: 'gpu-node-1' },
+            metric: { instance: 'exporter.example:9100', nodename: 'gpu-node-1' },
             value: [1234567890, '1'],
           },
         ],
@@ -368,6 +368,7 @@ describe('metrics — fetchGpuMetrics discovery', () => {
 
     const result = await fetchGpuMetrics();
     expect(result).not.toBeNull();
+    expect(result?.source).toBe('monitoring/kube-prometheus-stack-prometheus:9090');
     // Should have tried custom first, then default
     const calls = vi.mocked(ApiProxy.request).mock.calls;
     const firstPath = calls[0][0] as string;
@@ -446,6 +447,71 @@ describe('metrics — fetchGpuMetrics results', () => {
       ['c:9100', 13.22, null],
       ['node-1', 16.77, 75],
       ['node-3', 19.8, 31.25],
+    ]);
+  });
+
+  it('scopes discovery and queries to the selected cluster', async () => {
+    const request = vi.mocked(ApiProxy.clusterRequest);
+    request.mockResolvedValue({ status: 'success', data: { resultType: 'vector', result: [] } });
+    await fetchGpuMetrics('west');
+    expect(request).toHaveBeenCalledTimes(5);
+    for (const [, options] of request.mock.calls) expect(options?.cluster).toBe('west');
+    expect(ApiProxy.request).not.toHaveBeenCalled();
+  });
+
+  it('reports permissions, failed inventory, and actual service separately', async () => {
+    const request = vi.mocked(ApiProxy.request);
+    request.mockRejectedValue({ status: 403 });
+    await expect(fetchGpuMetrics()).rejects.toMatchObject({ kind: 'permission' });
+    request.mockResolvedValueOnce({ status: 'success' }).mockResolvedValue({ status: 'error' });
+    await expect(fetchGpuMetrics()).rejects.toMatchObject({
+      kind: 'query',
+      services: 'monitoring/kube-prometheus-stack-prometheus:9090',
+    });
+  });
+
+  it('retains readings when limits and host metadata fail', async () => {
+    const metric = { instance: 'exporter:9100', node: 'worker', chip: 'pci0' };
+    const result = {
+      status: 'success',
+      data: { resultType: 'vector', result: [{ metric, value: [0, '30'] }] },
+    };
+    vi.mocked(ApiProxy.request)
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(result)
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce({ status: 'error' });
+    const metrics = await fetchGpuMetrics();
+    expect(metrics?.failed).toHaveLength(2);
+    expect(metrics?.chips[0]).toMatchObject({
+      nodeLink: 'worker',
+      powerWatts: 30,
+      powerMaxWatts: null,
+    });
+  });
+
+  it('uses a set filter and counts overlapping scrapes once per cluster and chip', async () => {
+    const a = { instance: 'exporter:9100', chip: 'pci0', chip_name: 'xe', node: 'worker' };
+    const b = { ...a, cluster: 'east' };
+    const queries = mockPrometheus({
+      chips: [
+        [a, '1'],
+        [{ ...a, job: 'duplicate' }, '1'],
+        [b, '1'],
+      ],
+      power: [
+        [a, '10'],
+        [b, '12'],
+      ],
+      limit: [],
+      names: [[{ ...a, nodename: 'os-host' }, '1']],
+    });
+    const metrics = await fetchGpuMetrics();
+    expect(queries.filter(q => q.includes('and on(cluster,instance,chip)'))).toHaveLength(2);
+    expect(metrics?.chips.map(c => [c.nodeName, c.nodeLink, c.powerWatts])).toEqual([
+      ['worker', 'worker', 10],
+      ['worker', undefined, 12],
     ]);
   });
 

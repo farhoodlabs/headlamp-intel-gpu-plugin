@@ -1,7 +1,6 @@
 /**
  * OverviewPage — plugin health, GPU nodes, allocation, and running GPU workloads.
  */
-
 import {
   Link,
   Loader,
@@ -12,6 +11,7 @@ import {
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
+import { useGpuCluster } from '../api/cluster';
 import { useIntelGpuContext } from '../api/IntelGpuDataContext';
 import {
   formatAge,
@@ -27,6 +27,7 @@ import {
   pluginStatusText,
   pluginStatusToStatus,
 } from '../api/k8s';
+import { useT } from '../i18n';
 import { AllocationBar } from './common/AllocationBar';
 import { NodeLink, PodLink } from './common/links';
 import { Message } from './common/Message';
@@ -35,9 +36,13 @@ import { PluginPodsTable } from './common/PluginPodsTable';
 const MAX_ACTIVE_PODS = 10;
 
 export default function OverviewPage() {
+  const t = useT();
+  const cluster = useGpuCluster();
   const {
     devicePlugins,
     pluginInstalled,
+    podScope,
+    nodeError,
     gpuNodes,
     gpuPods,
     pluginPods,
@@ -47,7 +52,7 @@ export default function OverviewPage() {
     error,
   } = useIntelGpuContext();
 
-  if (loading) return <Loader title="Loading Intel GPU data..." />;
+  if (loading) return <Loader title={t('Loading Intel GPU data...')} />;
 
   const nodesOfType = (type: GpuType) => gpuNodes.filter(n => getNodeGpuType(n) === type).length;
   const integrated = nodesOfType('integrated');
@@ -68,87 +73,94 @@ export default function OverviewPage() {
 
   return (
     <>
-      <SectionHeader title="Intel GPU — Overview" />
+      <SectionHeader title={t('Intel GPU — Overview')} />
 
-      {error && <Message title="Error" status="error" message={error} />}
+      {error && <Message title={t('Error')} status="error" message={error} />}
 
-      {crdStatus === 'loading' && <Loader title="Looking for the Intel GPU device plugin..." />}
+      {crdStatus === 'loading' && (
+        <Loader title={t('Looking for the Intel GPU device plugin...')} />
+      )}
 
       {crdStatus === 'error' && (
-        <Message title="Device Plugin Status" status="error" message={crdError ?? ''} />
+        <Message title={t('Device Plugin Status')} status="error" message={crdError ?? ''} />
       )}
 
-      {!pluginInstalled && (crdStatus === 'missing' || crdStatus === 'available') && (
-        <Message
-          title="Plugin Not Detected"
-          status="warning"
-          message="Intel GPU device plugin not found on this cluster"
-          details={[
-            {
-              name: 'Install (Helm)',
-              value: (
-                <code>
-                  helm repo add intel https://intel.github.io/helm-charts && helm install
-                  intel-device-plugins-operator intel/intel-device-plugins-operator
-                </code>
-              ),
-            },
-            {
-              name: 'Documentation',
-              value: (
-                <a
-                  href="https://intel.github.io/intel-device-plugins-for-kubernetes/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Intel Device Plugins for Kubernetes
-                </a>
-              ),
-            },
-          ]}
-        />
-      )}
+      {podScope === 'complete' &&
+        !pluginInstalled &&
+        (crdStatus === 'missing' || crdStatus === 'available') && (
+          <Message
+            title={t('Plugin Not Detected')}
+            status="warning"
+            message={t('Intel GPU device plugin not found on this cluster')}
+            details={[
+              {
+                name: t('Install (Helm)'),
+                value: (
+                  <code>
+                    helm repo add intel https://intel.github.io/helm-charts && helm install
+                    intel-device-plugins-operator intel/intel-device-plugins-operator
+                  </code>
+                ),
+              },
+              {
+                name: t('Documentation'),
+                value: (
+                  <a
+                    href="https://intel.github.io/intel-device-plugins-for-kubernetes/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Intel Device Plugins for Kubernetes
+                  </a>
+                ),
+              },
+            ]}
+          />
+        )}
 
       {pluginInstalled && crdStatus === 'missing' && (
         <Message
-          title="Notice"
+          title={t('Notice')}
           status="warning"
-          message="GpuDevicePlugin CRD not found — limited visibility available"
+          message={t('GpuDevicePlugin CRD not found — limited visibility available')}
           details={[
             {
-              name: 'Note',
-              value:
-                'The device plugin runs without the Intel Device Plugins Operator. Install the operator to see its configuration here.',
+              name: t('Note'),
+              value: t(
+                'The device plugin runs without the Intel Device Plugins Operator. Install the operator to see its configuration here.'
+              ),
             },
           ]}
         />
       )}
 
       {devicePlugins.length > 0 && (
-        <SectionBox title="Device Plugin Status">
+        <SectionBox title={t('Device Plugin Status')}>
           <SimpleTable
             columns={[
-              { label: 'Name', getter: (p: GpuDevicePlugin) => p.metadata.name },
+              { label: t('Name'), getter: (p: GpuDevicePlugin) => p.metadata.name },
               {
-                label: 'Status',
+                label: t('Status'),
                 getter: (p: GpuDevicePlugin) => (
                   <StatusLabel status={pluginStatusToStatus(p)}>{pluginStatusText(p)}</StatusLabel>
                 ),
               },
               {
-                label: 'Containers per GPU',
-                getter: (p: GpuDevicePlugin) => String(p.spec.sharedDevNum ?? 1),
+                label: t('Containers per GPU'),
+                getter: (p: GpuDevicePlugin) => (p.spec ? String(p.spec.sharedDevNum ?? 1) : '—'),
               },
               {
-                label: 'Allocation Policy',
-                getter: (p: GpuDevicePlugin) => p.spec.preferredAllocationPolicy ?? 'none',
+                label: t('Allocation Policy'),
+                getter: (p: GpuDevicePlugin) =>
+                  p.spec ? p.spec.preferredAllocationPolicy ?? 'none' : '—',
               },
               {
-                label: 'Monitoring',
-                getter: (p: GpuDevicePlugin) => (p.spec.enableMonitoring ? 'Enabled' : 'Disabled'),
+                label: t('Monitoring'),
+                getter: (p: GpuDevicePlugin) =>
+                  !p.spec ? '—' : p.spec.enableMonitoring ? t('Enabled') : t('Disabled'),
               },
               {
-                label: 'Age',
+                label: t('Age'),
                 getter: (p: GpuDevicePlugin) => formatAge(p.metadata.creationTimestamp),
               },
             ]}
@@ -161,41 +173,54 @@ export default function OverviewPage() {
 
       {/* A zero would be a guess when the list could not be loaded; the error says why. */}
       {!(error && gpuNodes.length === 0) && (
-        <SectionBox title="GPU Nodes">
+        <SectionBox title={t('GPU Nodes')}>
           <NameValueTable
             rows={[
               {
-                name: 'GPU Nodes',
+                name: t('GPU Nodes'),
                 value: (
                   <StatusLabel status={gpuNodes.length > 0 ? 'success' : 'warning'}>
                     {gpuNodes.length}
                   </StatusLabel>
                 ),
               },
-              { name: 'Ready', value: String(gpuNodes.filter(isNodeReady).length) },
-              { name: 'With discrete GPUs', value: String(nodesOfType('discrete')) },
+              { name: t('Ready'), value: String(gpuNodes.filter(isNodeReady).length) },
+              { name: t('With discrete GPUs'), value: String(nodesOfType('discrete')) },
               {
-                name: 'With integrated GPUs only',
+                name: t('With integrated GPUs only'),
                 value: String(integrated),
                 hide: integrated === 0,
               },
-              { name: 'GPU type unknown', value: String(unknown), hide: unknown === 0 },
-              { name: 'Physical GPUs', value: String(gpuTotal), hide: !gpuTotal },
+              { name: t('GPU type unknown'), value: String(unknown), hide: unknown === 0 },
+              { name: t('Physical GPUs'), value: String(gpuTotal), hide: !gpuTotal },
             ]}
           />
         </SectionBox>
       )}
 
-      {allocation.allocatable > 0 && (
-        <SectionBox title="GPU Allocation">
+      {podScope === 'restricted' && (
+        <Message
+          title={t('Limited visibility')}
+          status="warning"
+          message={t(
+            'Only pods in allowed namespaces are visible. Cluster allocation and free slots are unknown.'
+          )}
+        />
+      )}
+      {podScope === 'complete' && !nodeError && gpuNodes.length > 0 && (
+        <SectionBox title={t('GPU Allocation')}>
           <NameValueTable
             rows={[
-              { name: 'Allocated', value: <AllocationBar allocation={allocation} /> },
-              { name: 'Free slots', value: String(allocation.allocatable - allocation.used) },
+              { name: t('Allocated'), value: <AllocationBar allocation={allocation} /> },
               {
-                name: 'What this counts',
-                value:
-                  'GPU slots requested by pods. Each GPU offers as many slots as the device plugin allows containers to share it. This is not how busy the GPUs are.',
+                name: t('Free slots'),
+                value: allocation.incomplete ? t('Unknown') : String(allocation.free),
+              },
+              {
+                name: t('What this counts'),
+                value: t(
+                  'GPU slots requested by pods. Each GPU offers as many slots as the device plugin allows containers to share it. This is not how busy the GPUs are.'
+                ),
               },
             ]}
           />
@@ -203,10 +228,12 @@ export default function OverviewPage() {
       )}
 
       {!(error && gpuPods.length === 0) && (
-        <SectionBox title="GPU Workloads">
+        <SectionBox
+          title={podScope === 'complete' ? t('GPU Workloads') : t('Visible GPU Workloads')}
+        >
           <NameValueTable
             rows={[
-              { name: 'GPU Pods', value: String(workloads.length) },
+              { name: t('GPU Pods'), value: String(workloads.length) },
               ...(['Running', 'Pending', 'Succeeded', 'Failed', 'Unknown'] as const).map(phase => ({
                 name: phase,
                 value: (
@@ -225,8 +252,8 @@ export default function OverviewPage() {
                 hide: inPhase(phase) === 0,
               })),
               {
-                name: 'Monitoring pods',
-                value: `${monitoringPods} (read GPU metrics; not counted above)`,
+                name: t('Monitoring pods'),
+                value: t('{{pods}} monitoring only, excluded above', { pods: monitoringPods }),
                 hide: monitoringPods === 0,
               },
             ]}
@@ -235,15 +262,18 @@ export default function OverviewPage() {
       )}
 
       {activePods.length > 0 && (
-        <SectionBox title="Active GPU Pods">
+        <SectionBox title={t('Active GPU Pods')}>
           <SimpleTable
             columns={[
-              { label: 'Name', getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
-              { label: 'Namespace', getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
-              { label: 'Node', getter: (p: IntelGpuPod) => <NodeLink name={p.spec?.nodeName} /> },
-              { label: 'GPU Request', getter: formatPodGpuRequests },
+              { label: t('Name'), getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
+              { label: t('Namespace'), getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
               {
-                label: 'Age',
+                label: t('Node'),
+                getter: (p: IntelGpuPod) => <NodeLink name={p.spec?.nodeName} />,
+              },
+              { label: t('GPU Request'), getter: formatPodGpuRequests },
+              {
+                label: t('Age'),
                 getter: (p: IntelGpuPod) => formatAge(p.metadata.creationTimestamp),
               },
             ]}
@@ -251,8 +281,13 @@ export default function OverviewPage() {
           />
           {activePods.length > MAX_ACTIVE_PODS && (
             <p>
-              Showing {MAX_ACTIVE_PODS} of {activePods.length}.{' '}
-              <Link routeName="Intel GPU Pods">See all GPU pods</Link>
+              {t('Showing {{shown}} of {{total}}.', {
+                shown: MAX_ACTIVE_PODS,
+                total: activePods.length,
+              })}{' '}
+              <Link activeCluster={cluster} routeName="Intel GPU Pods">
+                {t('See all GPU pods')}
+              </Link>
             </p>
           )}
         </SectionBox>

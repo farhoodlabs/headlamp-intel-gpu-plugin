@@ -1,7 +1,6 @@
 /**
  * DevicePluginsPage — configuration and status of each GpuDevicePlugin, and the pods it runs.
  */
-
 import {
   Link,
   Loader,
@@ -11,8 +10,10 @@ import {
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
+import { useGpuCluster } from '../api/cluster';
 import { useIntelGpuContext } from '../api/IntelGpuDataContext';
 import { formatAge, GpuDevicePlugin, pluginStatusText, pluginStatusToStatus } from '../api/k8s';
+import { useT } from '../i18n';
 import { NodeLink } from './common/links';
 import { Message } from './common/Message';
 import { PluginPodsTable } from './common/PluginPodsTable';
@@ -29,7 +30,17 @@ function formatToleration(toleration: {
 }
 
 function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
+  const t = useT();
+  const cluster = useGpuCluster();
   const { spec, status } = plugin;
+  if (!spec)
+    return (
+      <Message
+        title={`GpuDevicePlugin: ${plugin.metadata.name}`}
+        status="warning"
+        message={t('Configuration unavailable. The API returned no spec.')}
+      />
+    );
   const daemonSet = status?.controlledDaemonSet;
   const nodeNames = status?.nodeNames ?? [];
   const nodeSelector = Object.entries(spec.nodeSelector ?? {});
@@ -39,19 +50,20 @@ function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
       <NameValueTable
         rows={[
           {
-            name: 'Status',
+            name: t('Status'),
             value: (
               <StatusLabel status={pluginStatusToStatus(plugin)}>
                 {pluginStatusText(plugin)}
               </StatusLabel>
             ),
           },
-          { name: 'Image', value: spec.image ?? '—' },
+          { name: t('Image'), value: spec.image ?? '—' },
           {
-            name: 'DaemonSet',
+            name: t('DaemonSet'),
             value: daemonSet?.name && (
               <Link
                 routeName="DaemonSet"
+                activeCluster={cluster}
                 params={{ namespace: daemonSet.namespace, name: daemonSet.name }}
               >
                 {daemonSet.namespace}/{daemonSet.name}
@@ -60,7 +72,7 @@ function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
             hide: !daemonSet?.name,
           },
           {
-            name: 'Nodes',
+            name: t('Nodes'),
             value: nodeNames.map((name, i) => (
               <React.Fragment key={name}>
                 {i > 0 && ', '}
@@ -70,32 +82,32 @@ function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
             hide: nodeNames.length === 0,
           },
           {
-            name: 'Node Selector',
+            name: t('Node Selector'),
             value: nodeSelector.map(([key, value]) => `${key}=${value}`).join(', ') || '—',
           },
           {
-            name: 'Tolerations',
+            name: t('Tolerations'),
             value: (spec.tolerations ?? []).map(formatToleration).join(', '),
             hide: !spec.tolerations?.length,
           },
-          { name: 'Containers per GPU', value: String(spec.sharedDevNum ?? 1) },
-          { name: 'Allocation Policy', value: spec.preferredAllocationPolicy ?? 'none' },
+          { name: t('Containers per GPU'), value: String(spec.sharedDevNum ?? 1) },
+          { name: t('Allocation Policy'), value: spec.preferredAllocationPolicy ?? 'none' },
           {
-            name: 'Monitoring',
+            name: t('Monitoring'),
             value: spec.enableMonitoring
-              ? `Enabled${spec.monitoringMode ? ` (${spec.monitoringMode})` : ''}`
-              : 'Disabled',
+              ? `${t('Enabled')}${spec.monitoringMode ? ` (${spec.monitoringMode})` : ''}`
+              : t('Disabled'),
           },
-          { name: 'Only these device IDs', value: spec.allowIDs, hide: !spec.allowIDs },
-          { name: 'Except these device IDs', value: spec.denyIDs, hide: !spec.denyIDs },
-          { name: 'By-path Mode', value: spec.bypathMode, hide: !spec.bypathMode },
+          { name: t('Only these device IDs'), value: spec.allowIDs, hide: !spec.allowIDs },
+          { name: t('Except these device IDs'), value: spec.denyIDs, hide: !spec.denyIDs },
+          { name: t('By-path Mode'), value: spec.bypathMode, hide: !spec.bypathMode },
           {
-            name: 'Resource Manager',
-            value: spec.resourceManager ? 'Enabled' : 'Disabled',
+            name: t('Resource Manager'),
+            value: spec.resourceManager ? t('Enabled') : t('Disabled'),
             hide: spec.resourceManager === undefined,
           },
-          { name: 'Log Level', value: String(spec.logLevel), hide: spec.logLevel === undefined },
-          { name: 'Age', value: formatAge(plugin.metadata.creationTimestamp) },
+          { name: t('Log Level'), value: String(spec.logLevel), hide: spec.logLevel === undefined },
+          { name: t('Age'), value: formatAge(plugin.metadata.creationTimestamp) },
         ]}
       />
     </SectionBox>
@@ -103,33 +115,32 @@ function DevicePluginCard({ plugin }: { plugin: GpuDevicePlugin }) {
 }
 
 export default function DevicePluginsPage() {
+  const t = useT();
   const { devicePlugins, pluginPods, crdStatus, crdError, loading, error } = useIntelGpuContext();
-
-  if (loading) return <Loader title="Loading device plugin data..." />;
 
   return (
     <>
-      <SectionHeader title="Intel GPU — Device Plugins" />
+      <SectionHeader title={t('Intel GPU — Device Plugins')} />
 
-      {error && <Message title="Error" status="error" message={error} />}
+      {error && <Message title={t('Error')} status="error" message={error} />}
 
-      {crdStatus === 'loading' && <Loader title="Loading GpuDevicePlugins..." />}
+      {crdStatus === 'loading' && <Loader title={t('Loading GpuDevicePlugins...')} />}
 
       {crdStatus === 'error' && (
-        <Message title="GpuDevicePlugins Not Loaded" status="error" message={crdError ?? ''} />
+        <Message title={t('GpuDevicePlugins Not Loaded')} status="error" message={crdError ?? ''} />
       )}
 
       {crdStatus === 'missing' && (
         <Message
-          title="CRD Not Available"
+          title={t('CRD Not Available')}
           status="warning"
-          message="GpuDevicePlugin CRD (deviceplugin.intel.com/v1) is not installed"
+          message={t('GpuDevicePlugin CRD (deviceplugin.intel.com/v1) is not installed')}
           details={[
             {
-              name: 'Note',
-              value:
-                'Install the Intel Device Plugins Operator to manage GpuDevicePlugin resources. ' +
-                'Plugin daemon pods are shown below if detected.',
+              name: t('Note'),
+              value: t(
+                'Install the Intel Device Plugins Operator to manage GpuDevicePlugin resources. Plugin daemon pods are shown below if detected.'
+              ),
             },
           ]}
         />
@@ -137,13 +148,15 @@ export default function DevicePluginsPage() {
 
       {crdStatus === 'available' && devicePlugins.length === 0 && (
         <Message
-          title="No Device Plugins"
+          title={t('No Device Plugins')}
           status="warning"
-          message="No GpuDevicePlugin resources found on this cluster"
+          message={t('No GpuDevicePlugin resources found on this cluster')}
           details={[
             {
-              name: 'Create one',
-              value: 'Apply a GpuDevicePlugin manifest; see the Intel documentation for examples.',
+              name: t('Create one'),
+              value: t(
+                'Apply a GpuDevicePlugin manifest; see the Intel documentation for examples.'
+              ),
             },
           ]}
         />
@@ -153,6 +166,7 @@ export default function DevicePluginsPage() {
         <DevicePluginCard key={plugin.metadata.uid ?? plugin.metadata.name} plugin={plugin} />
       ))}
 
+      {loading && <Loader title={t('Loading device plugin pods...')} />}
       <PluginPodsTable pods={pluginPods} />
     </>
   );

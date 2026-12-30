@@ -16,13 +16,15 @@ const lib = vi.hoisted(() => ({
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   ...lib,
+  useTranslation: undefined,
   ApiProxy: { request: vi.fn() },
   ConfigStore: class {
     get = () => ({});
   },
   K8s: {
     ResourceClasses: { Node: { useList: lib.useNodes }, Pod: { useList: lib.usePods } },
-    cluster: { KubeObject: class {} },
+    cluster: { KubeObject: class {}, getAllowedNamespaces: vi.fn(() => []) },
+    useSelectedClusters: () => ['main'],
   },
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('./test/commonComponents'));

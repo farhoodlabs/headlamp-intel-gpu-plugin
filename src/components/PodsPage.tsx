@@ -1,7 +1,6 @@
 /**
  * PodsPage — every pod requesting an Intel GPU resource, with the ones in trouble first.
  */
-
 import {
   Loader,
   SectionBox,
@@ -21,9 +20,10 @@ import {
   IntelGpuPod,
   isGpuWorkloadPod,
 } from '../api/k8s';
+import { Translate, useT } from '../i18n';
 import { NodeLink, PodLink } from './common/links';
 import { Message } from './common/Message';
-import { PodStatusLabel } from './common/PodStatusLabel';
+import { PodStatusLabel, podStatusText } from './common/PodStatusLabel';
 
 /** One line per container, e.g. "main: GPU (i915): 1" */
 function getContainerLines(pod: IntelGpuPod): string[] {
@@ -37,117 +37,129 @@ function getContainerLines(pod: IntelGpuPod): string[] {
 
 type Row = { row: { original: IntelGpuPod } };
 
-const COLUMNS = [
-  {
-    id: 'name',
-    header: 'Name',
-    accessorFn: (pod: IntelGpuPod) => pod.metadata.name,
-    Cell: ({ row }: Row) => <PodLink pod={row.original} />,
-    gridTemplate: 2,
-  },
-  {
-    id: 'namespace',
-    header: 'Namespace',
-    accessorFn: (pod: IntelGpuPod) => pod.metadata.namespace ?? '',
-    filterVariant: 'multi-select' as const,
-  },
-  {
-    id: 'node',
-    header: 'Node',
-    accessorFn: (pod: IntelGpuPod) => pod.spec?.nodeName ?? '',
-    filterVariant: 'multi-select' as const,
-    Cell: ({ row }: Row) => <NodeLink name={row.original.spec?.nodeName} />,
-  },
-  {
-    id: 'status',
-    header: 'Status',
-    accessorFn: (pod: IntelGpuPod) => pod.status?.phase ?? 'Unknown',
-    filterVariant: 'multi-select' as const,
-    Cell: ({ row }: Row) => <PodStatusLabel pod={row.original} />,
-  },
-  {
-    id: 'use',
-    header: 'Use',
-    accessorFn: (pod: IntelGpuPod) => (isGpuWorkloadPod(pod) ? 'Workload' : 'Monitoring'),
-    filterVariant: 'multi-select' as const,
-  },
-  {
-    id: 'resources',
-    header: 'GPU Resources',
-    accessorFn: (pod: IntelGpuPod) => getContainerLines(pod).join('; '),
-    Cell: ({ row }: Row) => (
-      // Table cells lay out their children in a row, so stack the lines in one element.
-      <div>
-        {getContainerLines(row.original).map(line => (
-          <div key={line}>{line}</div>
-        ))}
-      </div>
-    ),
-    gridTemplate: 2,
-  },
-  {
-    id: 'restarts',
-    header: 'Restarts',
-    accessorFn: getPodRestarts,
-    gridTemplate: 'min-content',
-  },
-  {
-    id: 'age',
-    header: 'Age',
-    accessorFn: (pod: IntelGpuPod) => Date.parse(pod.metadata.creationTimestamp ?? ''),
-    Cell: ({ row }: Row) => <>{formatAge(row.original.metadata.creationTimestamp)}</>,
-    gridTemplate: 'min-content',
-  },
-];
+function getColumns(t: Translate) {
+  return [
+    {
+      id: 'name',
+      header: t('Name'),
+      accessorFn: (pod: IntelGpuPod) => pod.metadata.name,
+      Cell: ({ row }: Row) => <PodLink pod={row.original} />,
+      gridTemplate: 2,
+    },
+    {
+      id: 'namespace',
+      header: t('Namespace'),
+      accessorFn: (pod: IntelGpuPod) => pod.metadata.namespace ?? '',
+      filterVariant: 'multi-select' as const,
+    },
+    {
+      id: 'node',
+      header: t('Node'),
+      accessorFn: (pod: IntelGpuPod) => pod.spec?.nodeName ?? '',
+      filterVariant: 'multi-select' as const,
+      Cell: ({ row }: Row) => <NodeLink name={row.original.spec?.nodeName} />,
+    },
+    {
+      id: 'status',
+      header: t('Status'),
+      accessorFn: (pod: IntelGpuPod) => podStatusText(pod, t),
+      filterVariant: 'multi-select' as const,
+      Cell: ({ row }: Row) => <PodStatusLabel pod={row.original} />,
+    },
+    {
+      id: 'use',
+      header: t('Use'),
+      accessorFn: (pod: IntelGpuPod) => (isGpuWorkloadPod(pod) ? t('Workload') : t('Monitoring')),
+      filterVariant: 'multi-select' as const,
+    },
+    {
+      id: 'resources',
+      header: t('GPU Resources'),
+      accessorFn: (pod: IntelGpuPod) => getContainerLines(pod).join('; '),
+      Cell: ({ row }: Row) => (
+        // Table cells lay out their children in a row, so stack the lines in one element.
+        <div>
+          {getContainerLines(row.original).map(line => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      ),
+      gridTemplate: 2,
+    },
+    {
+      id: 'restarts',
+      header: t('Restarts'),
+      accessorFn: getPodRestarts,
+      gridTemplate: 'min-content',
+    },
+    {
+      id: 'age',
+      header: t('Age'),
+      accessorFn: (pod: IntelGpuPod) => Date.parse(pod.metadata.creationTimestamp ?? ''),
+      Cell: ({ row }: Row) => <>{formatAge(row.original.metadata.creationTimestamp)}</>,
+      gridTemplate: 'min-content',
+    },
+  ];
+}
 
 export default function PodsPage() {
-  const { gpuPods, loading, error } = useIntelGpuContext();
+  const t = useT();
+  const columns = React.useMemo(() => getColumns(t), [t]);
+  const { gpuPods, loading, error, podScope } = useIntelGpuContext();
 
-  if (loading) return <Loader title="Loading GPU pod data..." />;
+  if (loading) return <Loader title={t('Loading GPU pod data...')} />;
 
   const troubled = gpuPods.filter(getPodProblem);
 
   return (
     <>
-      <SectionHeader title="Intel GPU — Pods" />
+      <SectionHeader title={t('Intel GPU — Pods')} />
 
-      {error && <Message title="Error" status="error" message={error} />}
+      {error && <Message title={t('Error')} status="error" message={error} />}
 
+      {podScope === 'restricted' && (
+        <Message
+          title={t('Limited visibility')}
+          status="warning"
+          message={t('Only pods in allowed namespaces are visible.')}
+        />
+      )}
       {!error && gpuPods.length === 0 && (
         <Message
-          title="No GPU Pods Found"
+          title={t('No GPU Pods Found')}
           status="warning"
-          message="No pods requesting Intel GPU resources were found"
+          message={t('No pods requesting Intel GPU resources were found')}
           details={[
             {
-              name: 'Note',
-              value:
-                'Pods appear here when they request resources like gpu.intel.com/i915 or gpu.intel.com/xe.',
+              name: t('Note'),
+              value: t(
+                'Pods appear here when they request resources like gpu.intel.com/i915 or gpu.intel.com/xe.'
+              ),
             },
           ]}
         />
       )}
 
       {troubled.length > 0 && (
-        <SectionBox title="Needs Attention">
+        <SectionBox title={t('Needs Attention')}>
           <SimpleTable
             columns={[
-              { label: 'Name', getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
-              { label: 'Namespace', getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
-              { label: 'Status', getter: (p: IntelGpuPod) => <PodStatusLabel pod={p} /> },
+              { label: t('Name'), getter: (p: IntelGpuPod) => <PodLink pod={p} /> },
+              { label: t('Namespace'), getter: (p: IntelGpuPod) => p.metadata.namespace ?? '—' },
+              { label: t('Status'), getter: (p: IntelGpuPod) => <PodStatusLabel pod={p} /> },
               {
-                label: 'Reason',
+                label: t('Reason'),
                 getter: (p: IntelGpuPod) => getPodProblem(p)?.reason ?? '—',
                 // Reasons are single long words, such as UnexpectedAdmissionError.
                 gridTemplate: 'minmax(210px, 1fr)',
               },
               {
-                label: 'Message',
+                label: t('Message'),
                 getter: (p: IntelGpuPod) => getPodProblem(p)?.message ?? '—',
                 gridTemplate: 3,
               },
               {
-                label: 'Age',
+                label: t('Age'),
                 getter: (p: IntelGpuPod) => formatAge(p.metadata.creationTimestamp),
               },
             ]}
@@ -157,8 +169,14 @@ export default function PodsPage() {
       )}
 
       {gpuPods.length > 0 && (
-        <SectionBox title="All GPU Pods">
-          <Table columns={COLUMNS} data={gpuPods} />
+        <SectionBox title={podScope === 'complete' ? t('All GPU Pods') : t('Visible GPU Pods')}>
+          <Table
+            columns={columns}
+            data={gpuPods}
+            getRowId={pod =>
+              pod.metadata.uid ?? [pod.metadata.namespace, pod.metadata.name].join('/')
+            }
+          />
         </SectionBox>
       )}
     </>

@@ -11,6 +11,9 @@ reads; it never changes anything in the cluster.
 
 ![GPU nodes with their GPUs, allocation and pods](docs/screenshots/nodes.png)
 
+Screenshots use fictional workloads and node names. See the [release checks](docs/smoke-test.md)
+for how to test a build and prepare public examples.
+
 ## What it shows
 
 - **Overview** — device plugin health, GPU nodes, allocation, and running GPU workloads
@@ -40,7 +43,7 @@ share a GPU, so one GPU can offer more than one slot. It does not say how busy a
   Intel rules, to count physical GPUs and tell discrete from integrated ones
 - Optional: Prometheus with node-exporter, for power draw
 
-Both i915 and xe drivers are supported. Power readings with the xe driver have not been tested on real
+GPU slots include i915, xe and WSL dxg resources. Power readings support i915 and xe. Power readings with the xe driver have not been tested on real
 hardware yet; [reports are welcome](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/issues).
 
 ## Installation
@@ -87,6 +90,12 @@ rules:
 ```
 
 ## Prometheus
+
+The Metrics page names the service that answered. Failed optional queries leave the remaining
+readings visible. Only explicit Kubernetes node labels can create Node links. If multiple scrape
+jobs cover the same exporter, each cluster, instance and chip combination contributes once.
+
+Settings are saved only when valid. Clear all three fields to restore automatic discovery.
 
 The Metrics page tries these services in order:
 

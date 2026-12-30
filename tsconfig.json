@@ -2,6 +2,8 @@
   "extends": "@kinvolk/headlamp-plugin/config/plugins-tsconfig.json",
   "compilerOptions": {
     "module": "esnext",
+    "strict": true,
+    "resolveJsonModule": true,
     "types": ["vite/client", "vite-plugin-svgr/client", "vitest/globals", "@testing-library/jest-dom"]
   },
   "include": ["src"]

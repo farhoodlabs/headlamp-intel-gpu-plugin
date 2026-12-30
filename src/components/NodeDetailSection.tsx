@@ -3,7 +3,6 @@
  *
  * index.tsx only mounts it for nodes with an Intel GPU, so other nodes cost no requests.
  */
-
 import {
   NameValueTable,
   SectionBox,
@@ -18,8 +17,10 @@ import {
   getGpuResourceRows,
   getNodeGpuSlots,
   getNodeGpuType,
+  holdsAllocation,
   IntelGpuNode,
 } from '../api/k8s';
+import { useT } from '../i18n';
 import { AllocationBar } from './common/AllocationBar';
 import { PodLinkList } from './common/links';
 
@@ -29,34 +30,44 @@ interface NodeDetailSectionProps {
 }
 
 export default function NodeDetailSection({ node, cluster }: NodeDetailSectionProps) {
-  const { items: pods, loading, error } = useNodeGpuPods(node.metadata.name, cluster);
+  const t = useT();
+  const { items, loading, error, restricted } = useNodeGpuPods(node.metadata.name, cluster);
 
+  const pods = items.filter(holdsAllocation);
   const whenLoaded = (content: React.ReactNode) => {
     if (error) return <StatusLabel status="error">{error}</StatusLabel>;
-    return loading ? 'Loading…' : content;
+    return loading ? t('Loading…') : content;
   };
 
   return (
-    <SectionBox title="Intel GPU">
+    <SectionBox title={t('Intel GPU')}>
       <NameValueTable
         rows={[
-          { name: 'GPU Type', value: formatGpuType(getNodeGpuType(node)) },
-          { name: 'GPUs', value: formatGpuCount(node) },
+          { name: t('GPU Type'), value: formatGpuType(getNodeGpuType(node)) },
+          { name: t('GPUs'), value: formatGpuCount(node) },
           ...getGpuResourceRows(node),
-          getNodeGpuSlots(node) > 0
+          getNodeGpuSlots(node) > 0 || pods.length > 0
             ? {
-                name: 'Allocated',
-                value: whenLoaded(<AllocationBar allocation={getGpuAllocation([node], pods)} />),
+                name: t('Allocated'),
+                value:
+                  restricted && !error
+                    ? t('Unknown — limited namespace access')
+                    : whenLoaded(<AllocationBar allocation={getGpuAllocation([node], pods)} />),
               }
             : {
-                name: 'Device plugin',
+                name: t('Device plugin'),
                 value: (
                   <StatusLabel status="warning">
-                    Not offering GPUs on this node — is the Intel GPU device plugin running here?
+                    {t(
+                      'Not offering GPUs on this node — is the Intel GPU device plugin running here?'
+                    )}
                   </StatusLabel>
                 ),
               },
-          { name: 'GPU Pods', value: whenLoaded(<PodLinkList pods={pods} />) },
+          {
+            name: restricted ? t('Visible GPU Pods') : t('GPU Pods'),
+            value: whenLoaded(<PodLinkList pods={pods} />),
+          },
         ]}
       />
     </SectionBox>

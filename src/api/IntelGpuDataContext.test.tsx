@@ -2,16 +2,23 @@ import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { render, renderHook } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import DevicePluginsPage from '../components/DevicePluginsPage';
+import NodesPage from '../components/NodesPage';
+import OverviewPage from '../components/OverviewPage';
 import { makeContainer, makeDevicePlugin, makeNode, makePod } from '../test/fixtures';
+import { GpuCluster } from './cluster';
 import { GpuDevicePluginResource } from './GpuDevicePluginResource';
 import {
   describeListError,
+  DevicePluginsProvider,
+  GpuPodsProvider,
   IntelGpuDataProvider,
   POD_REFRESH_INTERVAL_MS,
   useIntelGpuContext,
   useNodeGpuPods,
 } from './IntelGpuDataContext';
 
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('../test/commonComponents'));
 const { useNodes, usePods, usePlugins } = vi.hoisted(() => ({
   useNodes: vi.fn(),
   usePods: vi.fn(),
@@ -21,7 +28,8 @@ const { useNodes, usePods, usePlugins } = vi.hoisted(() => ({
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: {
     ResourceClasses: { Node: { useList: useNodes }, Pod: { useList: usePods } },
-    cluster: { KubeObject: class {} },
+    cluster: { KubeObject: class {}, getAllowedNamespaces: vi.fn(() => []) },
+    useSelectedClusters: () => ['main'],
   },
 }));
 
@@ -137,4 +145,90 @@ describe('describeListError', () => {
   it('handles errors that are not Error objects', () => {
     expect(describeListError('pods', 'offline')).toBe('Could not load pods: offline');
   });
+});
+
+it('does not claim free slots or recommend installation on a denied Pod list', () => {
+  useNodes.mockReturnValue([wrap(makeNode()), null]);
+  usePods.mockReturnValue([null, apiError(403)]);
+  usePlugins.mockReturnValue([null, apiError(404)]);
+  const page = render(
+    <IntelGpuDataProvider>
+      <OverviewPage />
+      <NodesPage />
+    </IntelGpuDataProvider>
+  );
+  expect(page.queryByText('Free slots')).toBeNull();
+  expect(page.queryByText('Plugin Not Detected')).toBeNull();
+  expect(page.queryByText('0/12 (0%)')).toBeNull();
+  expect(page.queryByText('None')).toBeNull();
+  expect(page.getByText('GPU (i915) allocatable')).toBeInTheDocument();
+});
+it('marks a successful namespace subset as incomplete', () => {
+  useNodes.mockReturnValue([wrap(makeNode()), null]);
+  vi.mocked(K8s.cluster.getAllowedNamespaces).mockReturnValueOnce(['demo']);
+  const page = render(
+    <IntelGpuDataProvider>
+      <OverviewPage />
+    </IntelGpuDataProvider>
+  );
+  expect(page.getByText('Limited visibility')).toBeInTheDocument();
+  expect(page.queryByText('Free slots')).toBeNull();
+});
+it('isolates identical node names by cluster and sends links to their owner', () => {
+  useNodes.mockReturnValue([wrap(makeNode()), null]);
+  usePods.mockImplementation(({ cluster }) => [
+    wrap(
+      makePod(cluster, {
+        containers: [makeContainer('app', 'i915', cluster === 'alpha' ? '1' : '2')],
+      })
+    ),
+    null,
+  ]);
+  const page = render(
+    <>
+      {['alpha', 'beta'].map(c => (
+        <GpuCluster.Provider value={c} key={c}>
+          <IntelGpuDataProvider>
+            <NodesPage />
+          </IntelGpuDataProvider>
+        </GpuCluster.Provider>
+      ))}
+    </>
+  );
+  for (const c of ['alpha', 'beta']) {
+    expect(useNodes).toHaveBeenCalledWith({ cluster: c });
+    expect(usePlugins).toHaveBeenCalledWith({ cluster: c });
+    expect(page.getByRole('link', { name: c })).toHaveAttribute('data-cluster', c);
+  }
+  expect(page.getAllByText('1/12 (8%)')).toHaveLength(2);
+  expect(page.getAllByText('2/12 (17%)')).toHaveLength(2);
+});
+it('subscribes only to pods on the Pods route', () => {
+  render(<GpuPodsProvider>pods</GpuPodsProvider>);
+  expect(usePods).toHaveBeenCalled();
+  expect(useNodes).not.toHaveBeenCalled();
+  expect(usePlugins).not.toHaveBeenCalled();
+});
+it('renders CRDs independently of node and pod loading', () => {
+  usePlugins.mockReturnValue([wrap(makeDevicePlugin()), null]);
+  usePods.mockReturnValue([null, null]);
+  const page = render(
+    <DevicePluginsProvider>
+      <DevicePluginsPage />
+    </DevicePluginsProvider>
+  );
+  expect(page.getByText('GpuDevicePlugin: discrete')).toBeInTheDocument();
+  expect(useNodes).not.toHaveBeenCalled();
+});
+
+it('keeps valid cards when a CR has no configuration', () => {
+  usePlugins.mockReturnValue([wrap({ metadata: { name: 'minimal' } }, makeDevicePlugin()), null]);
+  const page = render(
+    <IntelGpuDataProvider>
+      <OverviewPage />
+      <DevicePluginsPage />
+    </IntelGpuDataProvider>
+  );
+  expect(page.getByText(/Configuration unavailable/)).toBeInTheDocument();
+  expect(page.getByText('GpuDevicePlugin: discrete')).toBeInTheDocument();
 });
