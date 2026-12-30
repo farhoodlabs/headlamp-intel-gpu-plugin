@@ -6,11 +6,11 @@ import SettingsPage from './SettingsPage';
 const { storeUpdate } = vi.hoisted(() => ({ storeUpdate: vi.fn() }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  ConfigStore: vi.fn().mockImplementation(() => ({
-    get: vi.fn(() => ({})),
-    set: storeUpdate,
-    update: storeUpdate,
-  })),
+  ConfigStore: class {
+    get = vi.fn(() => ({}));
+    set = storeUpdate;
+    update = storeUpdate;
+  },
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({

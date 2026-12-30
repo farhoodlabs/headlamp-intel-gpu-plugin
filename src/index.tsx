@@ -99,8 +99,8 @@ registerSidebarEntry({
 // Older Headlamp versions do not provide the plugin translation hook.
 const useLocale = useTranslation ?? (() => ({ t: english, ready: true }));
 function Translations({ children }: { children: React.ReactNode }) {
-  const { t, ready } = useLocale('intel-gpu');
-  const translate: Translate = (key, values) => t(key, values) || english(key, values);
+  const { t: translateKey, ready } = useLocale('intel-gpu');
+  const translate: Translate = (key, values) => translateKey(key, values) || english(key, values);
   return (
     <TranslationContext.Provider value={ready ? translate : english}>
       {children}

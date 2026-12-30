@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Use a frozen pnpm lockfile for development and releases, and check the Spanish catalog in CI.
+
+### Security
+
+- Remove unused SDK tools with known advisories and audit development dependencies before release.
+
 ## 1.3.0 — 2026-12-30
 
 ### Fixed

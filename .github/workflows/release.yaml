@@ -11,6 +11,10 @@ on:
         description: 'Release version (e.g. 1.2.0)'
         required: true
         type: string
+      dry_run:
+        description: 'Test the release without pushing a branch, tag or release'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -22,9 +26,10 @@ jobs:
     timeout-minutes: 15
     env:
       VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Validate version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::'$VERSION' is not X.Y.Z"
@@ -38,33 +43,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          persist-credentials: ${{ !inputs.dry_run }}
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          # No cache: a release should not use files another run could have written.
-      - run: npm ci
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
 
       - name: Check
         run: |
-          npm run lint
-          npm run tsc
-          npm run test:coverage
+          pnpm run audit
+          pnpm run i18n --check
+          pnpm run format:check
+          pnpm run lint
+          pnpm run tsc
+          pnpm run test:coverage
 
       - name: Build and package
         run: |
-          npm version "$VERSION" --no-git-tag-version --allow-same-version
-          npm run build
-          npm run package
+          # The pnpm lockfile has no root version. Only the manifest changes.
+          npm pkg set version="$VERSION"
+          pnpm run build
+          pnpm run package
           node scripts/prepare-release.mjs "intel-gpu-$VERSION.tar.gz" "$RUNNER_TEMP/notes.md"
-          npm run validate:artifacthub
-          tar -tzf "intel-gpu-$VERSION.tar.gz" | tee /dev/stderr | grep -q '/main.js$'
+          pnpm run validate:artifacthub
+          pnpm install --frozen-lockfile --offline
+          archive="intel-gpu-$VERSION.tar.gz"
+          for file in main.js locales/es/translation.json; do
+            tar -xOzf "$archive" "headlamp-intel-gpu-plugin/$file" | cmp - "dist/$file"
+          done
+          tar -xOzf "$archive" headlamp-intel-gpu-plugin/package.json | cmp - package.json
 
       - name: Tag and publish
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "release/v$VERSION"
-          git commit -m "release: v$VERSION" package.json package-lock.json artifacthub-pkg.yml CHANGELOG.md
+          git commit -m "release: v$VERSION" package.json artifacthub-pkg.yml CHANGELOG.md
           git tag "v$VERSION"
           git push origin "release/v$VERSION" "v$VERSION"
           # Name the commit: without --target, gh looks the tag up and fails if the API has not
@@ -73,6 +92,9 @@ jobs:
             --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "intel-gpu-$VERSION.tar.gz"
 
       - name: Prepare the version bump PR
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # A branch pushed with this token does not start workflows by itself.
           gh workflow run ci.yaml --ref "release/v$VERSION"

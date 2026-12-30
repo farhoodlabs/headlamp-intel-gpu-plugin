@@ -317,4 +317,4 @@ const inputStyle = {
 6. **Cancellation safety** — async effects must check a `cancelled` flag
 7. **Error handling** — Result types in lib/, ErrorBoundaries wrapping components (ApiErrorBoundary for routes, GenericErrorBoundary for injected sections)
 8. **Tests** — vitest + @testing-library/react, mock Headlamp APIs per above pattern
-9. Run `npm run tsc` and `npm test` after implementation changes
+9. Run `pnpm run tsc` and `pnpm test` after implementation changes

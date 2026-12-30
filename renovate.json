@@ -10,6 +10,18 @@
       "groupName": "npm minor and patch"
     },
     {
+      "matchPackageNames": ["vitest", "@vitest/coverage-v8"],
+      "groupName": "Vitest and coverage",
+      "separateMajorMinor": false,
+      "rangeStrategy": "pin"
+    },
+    {
+      "description": "Keep pnpm 10 until the package.json overrides and SDK patch are migrated.",
+      "matchPackageNames": ["pnpm"],
+      "matchDepTypes": ["packageManager"],
+      "allowedVersions": "<11"
+    },
+    {
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "github-actions minor and patch"
