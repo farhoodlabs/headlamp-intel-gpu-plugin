@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.0 — 2026-12-30
+
 ### Added
 
 - Choose the Prometheus namespace, service and port in the plugin's settings
