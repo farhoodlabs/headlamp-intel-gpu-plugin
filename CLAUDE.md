@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Headlamp plugin for Intel GPU device plugin visibility and monitoring. Read-only — monitors GpuDevicePlugin CRDs, GPU-capable nodes, pods requesting Intel GPU resources, and real-time power metrics via Prometheus. No cluster write operations.
+Headlamp plugin for Intel GPU device plugin visibility and monitoring. Read-only — monitors GpuDevicePlugin CRDs, GPU-capable nodes, pods requesting Intel GPU resources, and power draw via Prometheus. No cluster write operations.
 
 - **Plugin name**: `intel-gpu`
-- **Target**: Headlamp >= v0.20.0
-- **Data sources**: GpuDevicePlugin CRDs (`deviceplugin.intel.com/v1`), Nodes, Pods (all namespaces), Prometheus (node-exporter i915 hwmon)
+- **Target**: Headlamp >= v0.33.0 (first with `ConfigStore`)
+- **Data sources**: GpuDevicePlugin CRDs (`deviceplugin.intel.com/v1`), Nodes, Pods (all namespaces), Prometheus (node-exporter i915 and xe hwmon)
 - **Reference plugin**: `../headlamp-kube-vip-plugin`
 
 ## Commands
@@ -24,40 +24,48 @@ npm run format     # Prettier write
 npm run format:check # Prettier check
 npm test           # vitest run
 npm run test:watch # vitest watch mode
+npm run test:coverage        # vitest with coverage thresholds, as in CI
+npm run validate:artifacthub # ArtifactHub metadata matches package.json
 ```
 
-All tests and `tsc` must pass before committing.
+All tests and `tsc` must pass before committing. Add user-visible changes under **Unreleased** in `CHANGELOG.md`.
 
 ## Architecture
 
 ```
 src/
-├── index.tsx                         # Plugin entry: registerRoute, registerSidebarEntry, registerDetailsViewSection, registerResourceTableColumnsProcessor
+├── index.tsx                          # Registrations: sidebar, routes, detail sections, Nodes column, settings
 ├── api/
-│   ├── k8s.ts                        # Types + helpers (GpuDevicePlugin CRD, Nodes, Pods, type guards, formatters)
-│   ├── k8s.test.ts                   # Tests for k8s helpers (48 test cases)
-│   ├── metrics.ts                    # Prometheus GPU power metrics (node-exporter i915 hwmon)
-│   └── IntelGpuDataContext.tsx       # Shared React context provider with data fetching
-└── components/
-    ├── OverviewPage.tsx               # Dashboard: plugin health, GPU node summary, allocation, active pods
-    ├── DevicePluginsPage.tsx          # GpuDevicePlugin CRD instances with spec/status and daemon pods
-    ├── NodesPage.tsx                  # Per-node GPU type, device count, allocation, workload pods
-    ├── PodsPage.tsx                   # All pods requesting Intel GPU resources with per-container detail
-    ├── MetricsPage.tsx                # Real-time GPU power metrics from Prometheus
-    ├── NodeDetailSection.tsx           # Injected into native Node detail page (capacity, utilization, pods)
-    ├── PodDetailSection.tsx           # Injected into native Pod detail page (GPU requests per container)
-    └── integrations/
-        └── NodeColumns.tsx            # GPU Type and GPU Devices columns for native Nodes table
+│   ├── k8s.ts                         # Types and pure helpers: detection, GPU counts, allocation, pod problems
+│   ├── GpuDevicePluginResource.ts     # KubeObject class for the CRD
+│   ├── IntelGpuDataContext.tsx        # Hooks and shared provider for the plugin's pages
+│   ├── metrics.ts                     # GPU power from Prometheus
+│   └── pluginConfig.ts                # Settings (ConfigStore) and Prometheus candidates
+├── components/
+│   ├── OverviewPage.tsx, DevicePluginsPage.tsx, NodesPage.tsx, PodsPage.tsx, MetricsPage.tsx
+│   ├── NodeDetailSection.tsx, PodDetailSection.tsx   # On Headlamp's own Node and Pod pages
+│   ├── SettingsPage.tsx               # Settings → Plugins → intel-gpu
+│   ├── integrations/NodeColumns.tsx   # "Intel GPU" column in the native Nodes table
+│   └── common/                        # Links, bars, labels, messages
+└── test/                              # Component stubs and fixtures shared by the tests
 ```
 
 ## Data flow
 
-`IntelGpuDataContext.tsx` uses **two fetching strategies**:
+- Nodes and GpuDevicePlugins: `useList()`, watched.
+- Pods: `useList({ refetchInterval })`, polled. Never watch all pods; busy clusters send several events a second.
+- Detail sections: check the resource in `index.tsx` before mounting, and list only that node's pods.
+- Errors keep their HTTP status. Only a 404 means "CRD not installed".
 
-1. **Headlamp hooks** (`K8s.ResourceClasses.*.useList()`) — for Nodes and Pods.
-2. **`ApiProxy.request()`** — for GpuDevicePlugin CRDs and plugin daemon pods (with label selector fallback).
+See `docs/architecture/adr/005-watch-crds-poll-pods.md`. Without the CRD, GPU nodes and pods are still shown.
 
-The plugin gracefully degrades when the GpuDevicePlugin CRD is not installed — GPU nodes and pods are still shown based on resource labels and capacity.
+## Things that are easy to get wrong
+
+- **Slots are not GPUs.** Node capacity is physical GPUs × `sharedDevNum`. Use `getNodeGpuCount` and `getNodeGpuSlots`.
+- **Allocation** has one implementation, `getGpuAllocation`. Use it everywhere.
+- **`gpu.intel.com/monitoring`** gives access to metrics. It does not take up a GPU.
+- **Prometheus `chip` labels** are PCI paths and repeat across identical nodes. Always combine them with `instance`.
+- **GPU type** comes from PCI ids. NFD's `B_Series` family covers discrete and integrated GPUs.
 
 ## Key constants (src/api/k8s.ts)
 
@@ -65,8 +73,8 @@ The plugin gracefully degrades when the GpuDevicePlugin CRD is not installed —
 - API version: `v1`
 - GPU resources: `gpu.intel.com/i915`, `gpu.intel.com/xe`, `gpu.intel.com/millicores`, `gpu.intel.com/memory.max`
 - Resource prefix: `gpu.intel.com/`
-- Node labels: `intel.feature.node.kubernetes.io/gpu`, `node-role.kubernetes.io/gpu`, `node-role.kubernetes.io/igpu`
-- Pod selector: `app=intel-gpu-plugin`
+- Node labels: `intel.feature.node.kubernetes.io/gpu`, `gpu.intel.com/device-id.<class>-<id>.count` (NFD); `node-role.kubernetes.io/gpu` and `igpu` only refine the type
+- Device plugin pods: label `app=intel-gpu-plugin`
 - Prometheus services: `kube-prometheus-stack-prometheus`, `prometheus-operated`, `prometheus` (monitoring namespace, port 9090) — configurable via plugin settings (see `src/api/pluginConfig.ts`)
 
 ## Code conventions
@@ -75,21 +83,19 @@ The plugin gracefully degrades when the GpuDevicePlugin CRD is not installed —
 - All imports from `@kinvolk/headlamp-plugin/lib` and `@kinvolk/headlamp-plugin/lib/CommonComponents`
 - No additional UI libraries (no MUI direct imports, no Ant Design, etc.)
 - TypeScript strict mode — no `any`, use `unknown` + type guards at API boundaries
-- Context provider (`IntelGpuDataProvider`) wraps each route component in `index.tsx`
+- `IntelGpuDataProvider` wraps the pages that need shared data in `index.tsx`; Metrics and the detail sections do not use it
+- Headlamp does not define `--mui-palette-*` CSS variables. Inherit colours (`inherit`, `currentColor`, `opacity`) or let CommonComponents supply them
+- A route's `name` is the browser title and what `<Link routeName>` looks up
 - Tests: vitest + @testing-library/react, mock with `vi.mock('@kinvolk/headlamp-plugin/lib', ...)`
 - `vitest.setup.ts` provides a spec-compliant `localStorage` shim for Node 22+ compatibility
 
 ## Testing
 
-Mock pattern for headlamp APIs:
+Stubs for `CommonComponents` and fixtures live in `src/test/`:
+
 ```typescript
-vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  ApiProxy: { request: vi.fn().mockResolvedValue({ items: [] }) },
-  K8s: {
-    ResourceClasses: {
-      Node: { useList: vi.fn(() => [[], null]) },
-      Pod: { useList: vi.fn(() => [[], null]) },
-    },
-  },
-}));
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => import('../test/commonComponents'));
+vi.mock('../api/IntelGpuDataContext', () => ({ useIntelGpuContext: vi.fn() }));
+
+vi.mocked(useIntelGpuContext).mockReturnValue(makeContext({ gpuNodes: [makeNode()] }));
 ```

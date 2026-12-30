@@ -50,3 +50,4 @@ The negative consequences are mitigated by the fact that GPU data updates infreq
 | Date | Change |
 |------|--------|
 | 2026-03-05 | Initial decision accepted |
+| 2026-12-30 | The Metrics page and the detail sections no longer use the provider; see [ADR 005](005-watch-crds-poll-pods.md) |

@@ -2,24 +2,24 @@ name: Topology Hygiene
 
 # Required on main: this repository is public, so cluster-internal service DNS names
 # must never be committed (PRI-1938). Use a placeholder or inject the value at runtime.
+# Keep the job name in step with the branch protection rule.
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   topology-hygiene:
-    runs-on: runners-privilegedescalation
+    runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Scan for cluster-internal service DNS
         run: |

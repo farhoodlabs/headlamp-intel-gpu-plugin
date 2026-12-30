@@ -1,6 +1,6 @@
 # ADR 002: Dual Data Fetching Strategy (Hooks + ApiProxy)
 
-**Status**: Accepted
+**Status**: Superseded by [ADR 005](005-watch-crds-poll-pods.md) (proposed)
 
 **Date**: 2026-03-05
 
@@ -57,3 +57,4 @@ The negative consequences are mitigated by providing a manual refresh button in 
 | Date | Change |
 |------|--------|
 | 2026-03-05 | Initial decision accepted |
+| 2026-12-30 | Superseded by [ADR 005](005-watch-crds-poll-pods.md), which is proposed |

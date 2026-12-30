@@ -4,58 +4,52 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    runs-on: runners-privilegedescalation
+  checks:
+    name: Checks (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported version and the newest one contributors run.
+        node: ['22', '26']
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run validate:artifacthub
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run tsc
+      - run: npm run test:coverage
+      - run: npm run build
+      - run: npm run package
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Validate artifacthub-pkg.yml
-        run: npm run validate:artifacthub
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Format check
-        run: npm run format:check
-
-      - name: Type-check
-        run: npm run tsc
-
-      - name: Test
-        run: npm run test:coverage
-
-      - name: Build and package
-        run: |
-          npm run build
-          npm run package
-
-      - name: Security audit (shipped dependencies)
+      - run: npm ci
+      - name: Audit shipped dependencies
         run: npm run audit
-
-      - name: Security report (dev dependencies, not blocking)
-        if: always()
-        continue-on-error: true
-        run: npm audit --audit-level=high
+      - name: Report development dependencies
+        run: npm audit --audit-level=high || echo "::warning::Development dependencies have advisories. They do not ship in the plugin."

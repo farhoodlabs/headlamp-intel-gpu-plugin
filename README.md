@@ -1,113 +1,118 @@
-# headlamp-intel-gpu-plugin
+# Intel GPU plugin for Headlamp
 
-[![CI](https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/actions/workflows/ci.yaml/badge.svg)](https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/actions/workflows/ci.yaml)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![CI](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/actions/workflows/ci.yaml/badge.svg)](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/actions/workflows/ci.yaml)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/headlamp-intel-gpu)](https://artifacthub.io/packages/headlamp/headlamp-intel-gpu/headlamp-intel-gpu)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-A [Headlamp](https://headlamp.dev/) plugin providing visibility into [Intel GPU device plugin](https://intel.github.io/intel-device-plugins-for-kubernetes/) deployments on Kubernetes.
+See your cluster's Intel GPUs in [Headlamp](https://headlamp.dev/): which nodes have them, which pods
+use them, how much is still free, and the state of the
+[Intel GPU device plugin](https://intel.github.io/intel-device-plugins-for-kubernetes/). The plugin only
+reads; it never changes anything in the cluster.
 
-## Features
+![GPU nodes with their GPUs, allocation and pods](docs/screenshots/nodes.png)
 
-- **Overview Dashboard** — Plugin health, GPU node summary, allocation bar, active GPU pods
-- **Device Plugins** — GpuDevicePlugin CRD instances with spec/status and daemon pod health
-- **GPU Nodes** — Per-node GPU type (discrete/integrated), device count, allocation, workload pods
-- **GPU Pods** — All pods requesting Intel GPU resources with per-container detail
-- **Metrics** — Real-time GPU power draw (W) and TDP via Prometheus node-exporter i915 hwmon
-- **Node Detail Integration** — Intel GPU section injected into native Headlamp Node detail views
-- **Pod Detail Integration** — GPU resource requests/limits injected into native Pod detail views
-- **Nodes Table Columns** — GPU Type and GPU Devices columns added to native Nodes table
+## What it shows
 
-## Installation
+- **Overview** — device plugin health, GPU nodes, allocation, and running GPU workloads
+- **Device Plugins** — configuration and status of each `GpuDevicePlugin`
+- **GPU Nodes** — GPU type, number of physical GPUs, allocation and pods per node
+- **GPU Pods** — every pod requesting an Intel GPU, with the reason when one is not running
+- **Metrics** — power draw of discrete GPUs, averaged over the last 5 minutes
+- **In Headlamp's own pages** — an Intel GPU section on Node and Pod pages, and an Intel GPU column in
+  the Nodes table
 
-Search for `headlamp-intel-gpu` in the Headlamp Plugin Manager (Settings → Plugins → Catalog).
+"Allocation" is how many GPU slots pods have requested. The device plugin can let several containers
+share a GPU, so one GPU can offer more than one slot. It does not say how busy a GPU is.
 
-> See [Plugin Installation Policy](https://git.farh.net/privilegedescalation/privilegedescalation.com/wiki/Plugin-Installation-Policy) for approved installation methods.
+<details>
+<summary>More screenshots</summary>
 
+![GPU pods, with failing pods and their reasons first](docs/screenshots/pods.png)
+![Power draw per GPU](docs/screenshots/metrics.png)
+
+</details>
 
 ## Requirements
 
-- Headlamp >= v0.20.0
-- Intel GPU device plugin deployed (optional — plugin gracefully degrades without it)
-- Optional: Node Feature Discovery with Intel GPU labels
-- Optional: kube-prometheus-stack with node-exporter for GPU power metrics
+- Headlamp 0.33 or later
+- The Intel GPU device plugin
+- Optional: [Node Feature Discovery](https://kubernetes-sigs.github.io/node-feature-discovery/) with the
+  Intel rules, to count physical GPUs and tell discrete from integrated ones
+- Optional: Prometheus with node-exporter, for power draw
 
-## Configuration
+Both i915 and xe drivers are supported. Power readings with the xe driver have not been tested on real
+hardware yet; [reports are welcome](https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/issues).
 
-### Prometheus Service Discovery
+## Installation
 
-By default, the Metrics page discovers Prometheus by trying the following
-in-cluster services (in order):
+**Desktop app:** open **Plugin Catalog**, turn off **Only official plugins** in its settings, search for
+**Intel GPU**, and install it.
+
+**In a cluster:** add the plugin to the Headlamp Helm chart's plugin manager:
+
+```yaml
+pluginsManager:
+  enabled: true
+  configContent: |
+    plugins:
+      - name: intel-gpu
+        source: https://artifacthub.io/packages/headlamp/headlamp-intel-gpu/headlamp-intel-gpu
+```
+
+## Permissions
+
+The plugin uses the signed-in user's own permissions. Whatever a user may not list is reported as such;
+the rest still works.
+
+| Resource | API group | Verbs | Needed for |
+|----------|-----------|-------|------------|
+| `nodes` | core | get, list, watch | GPU nodes |
+| `pods` | core | get, list | GPU pods and allocation |
+| `gpudeviceplugins` | `deviceplugin.intel.com` | get, list, watch | Device plugin status |
+| `services/proxy` | core | get | Metrics |
+
+`services/proxy` is only needed for the Prometheus service in its own namespace:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-proxy
+  namespace: monitoring
+rules:
+  - apiGroups: ['']
+    resources: ['services/proxy']
+    resourceNames: ['kube-prometheus-stack-prometheus:9090']
+    verbs: ['get']
+```
+
+## Prometheus
+
+The Metrics page tries these services in order:
 
 1. `monitoring/kube-prometheus-stack-prometheus:9090`
 2. `monitoring/prometheus-operated:9090`
 3. `monitoring/prometheus:9090`
 
-If your Prometheus is deployed in a different namespace or uses a different
-service name (e.g. `observability/monitoring-kube-prometheus-prometheus:9090`),
-configure it via the plugin settings page:
-
-**Settings → Plugins → intel-gpu**
-
-Set the namespace and service name; the port defaults to 9090. The configured service is tried
-first, then the services above. Leave everything blank to use the defaults.
-
-## RBAC
-
-This plugin is **read-only** and requires the following permissions:
-
-| Resource | API Group | Verbs |
-|----------|-----------|-------|
-| nodes | v1 | list, get, watch |
-| pods | v1 | list, get, watch |
-| gpudeviceplugins | deviceplugin.intel.com/v1 | list, get |
-
-For metrics, Prometheus must be accessible via the Headlamp API proxy in the `monitoring` namespace.
-
-## Architecture
-
-```
-src/
-├── index.tsx                    # Plugin entry point
-├── api/
-│   ├── k8s.ts                   # Types and helper functions
-│   ├── metrics.ts               # Prometheus GPU metrics
-│   ├── pluginConfig.ts          # ConfigStore-based plugin settings
-│   └── IntelGpuDataContext.tsx  # React context provider
-└── components/
-    ├── OverviewPage.tsx          # Dashboard
-    ├── DevicePluginsPage.tsx     # Device plugin CRDs
-    ├── NodesPage.tsx             # GPU nodes
-    ├── PodsPage.tsx              # GPU pods
-    ├── MetricsPage.tsx           # Power metrics
-    ├── SettingsPage.tsx          # Plugin settings (Prometheus discovery)
-    ├── NodeDetailSection.tsx     # Injected into Node detail view
-    ├── PodDetailSection.tsx      # Injected into Pod detail view
-    └── integrations/
-        └── NodeColumns.tsx       # Nodes table columns
-```
-
-## Development
-
-```bash
-npm install
-npm start          # dev server
-npm test           # run tests
-npm run tsc        # type check
-npm run lint       # ESLint
-```
+If yours is somewhere else, set its namespace and service name under **Settings → Plugins → intel-gpu**.
+The port defaults to 9090. The configured service is tried first, then the list above.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| No GPU nodes shown | No Intel GPU labels or resources on nodes | Install Intel Node Feature Discovery or Intel GPU device plugin |
-| CRD not available warning | GpuDevicePlugin CRD not installed | Install Intel device plugins operator — plugin still works without it |
-| No metrics data | Prometheus not found | Deploy kube-prometheus-stack, or configure the Prometheus namespace/service via Settings → Plugins → intel-gpu |
-| Metrics show only discrete GPUs | Integrated GPUs lack hwmon | Expected — iGPU driver doesn't expose hwmon power data |
+| Symptom | Likely cause |
+|---------|--------------|
+| No GPU nodes | The device plugin and Node Feature Discovery are both missing on the nodes. |
+| "You do not have permission to list …" | The user lacks the permission in the table above. |
+| "CRD is not installed" | The device plugin runs without the Intel operator. Everything except Device Plugins still works. |
+| Number of GPUs missing or shown as slots only | Node Feature Discovery does not run with the Intel rules. |
+| No power readings for integrated GPUs | Expected: their driver has no power sensor. |
+| "No Prometheus service answered" | Set its location in the settings, and check the `services/proxy` permission. |
 
-## Contributing
+## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are recorded in
+[docs/architecture/adr](docs/architecture/adr/README.md).
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) for details.
+[Apache License 2.0](LICENSE)

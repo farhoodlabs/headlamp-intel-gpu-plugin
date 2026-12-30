@@ -1,7 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "baseBranches": ["main"],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "schedule": ["every weekend"],
   "prConcurrentLimit": 10,
   "packageRules": [

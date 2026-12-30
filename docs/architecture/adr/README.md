@@ -22,9 +22,10 @@ This project follows the [Nygard-style ADR format](https://cognitect.com/blog/20
 | ADR | Title | Status | Date |
 |-----|-------|--------|------|
 | [001](001-react-context-state.md) | React Context for Centralized GPU State | Accepted | 2026-03-05 |
-| [002](002-dual-data-fetching.md) | Dual Data Fetching Strategy (Hooks + ApiProxy) | Accepted | 2026-03-05 |
+| [002](002-dual-data-fetching.md) | Dual Data Fetching Strategy (Hooks + ApiProxy) | Superseded by 005 (proposed) | 2026-03-05 |
 | [003](003-graceful-crd-degradation.md) | Graceful CRD Degradation | Accepted | 2026-03-05 |
 | [004](004-native-view-integration.md) | Headlamp View Integration via Detail Sections and Column Processors | Accepted | 2026-03-05 |
+| [005](005-watch-crds-poll-pods.md) | Watch Nodes and CRDs, Poll Pods | Proposed | 2026-12-30 |
 
 ## Creating New ADRs
 

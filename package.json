@@ -4,13 +4,13 @@
   "description": "Headlamp plugin for Intel GPU device plugin visibility and monitoring",
   "repository": {
     "type": "git",
-    "url": "https://github.com/privilegedescalation/headlamp-intel-gpu-plugin.git"
+    "url": "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin.git"
   },
   "bugs": {
-    "url": "https://github.com/privilegedescalation/headlamp-intel-gpu-plugin/issues"
+    "url": "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin/issues"
   },
-  "homepage": "https://github.com/privilegedescalation/headlamp-intel-gpu-plugin#readme",
-  "author": "privilegedescalation",
+  "homepage": "https://github.com/farhoodlabs/headlamp-intel-gpu-plugin#readme",
+  "author": "farhoodlabs",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=22"
